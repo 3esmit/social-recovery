@@ -8,7 +8,7 @@ Lose your signing key? Ask your friends. This project brings the familiar “for
 
 ### Stage 1 — ERC-2429 Secret Multisig Recovery
 
-Stage 1 will implement the original ERC-2429 proposal in Solidity with Foundry tests. The owner commits to a secret hash and the Merkle root of a weighted guardian address book. After losing a key, the owner gives selected guardians a partial reveal derived from the secret. Guardians approve a specific call, either directly or by signing a message that someone else can relay. Approvals support ERC-1271 contract signers.
+The Solidity singleton implements the original ERC-2429 recovery flow. The owner commits to a secret hash and the Merkle root of a weighted guardian address book. After losing a key, the owner gives selected guardians a partial reveal derived from the secret. Guardians approve a specific call, either directly or by signing a message that someone else can relay. Approvals support ERC-1271 contract signers. [Implementation notes](docs/erc2429-implementation.md)
 
 At execution, the requester supplies the per-recovery reveal, the root, and a Merkle multiproof for the approving entries. The contract checks their combined weight against the threshold and executes the approved call. The owner must configure recovery again after use. The original ERC-2429 proposal was closed without merging.
 
@@ -37,17 +37,17 @@ A preinstalled ERC-7579 executor enforces the delay and changes the owner throug
 | --- | --- | --- |
 | [docs/eip-draft/](docs/eip-draft/) | Successor EIP draft | Available |
 | [docs/notes/](docs/notes/) | Research, prior art, and design decisions | Available |
-| [docs/reference/](docs/reference/) | Draft Solidity interfaces, Python recovery kit and vector generator, and JSON test vectors | Available |
-| `src/` | ERC-2429 Solidity contracts | Coming in stage 1 |
-| `test/` | Foundry contract tests | Coming in stage 1 |
-| `foundry.toml` | Compiler and Foundry configuration | Coming in stage 1 |
+| [docs/reference/](docs/reference/) | Original ERC-2429 text, successor draft interfaces, Python recovery kit and test vectors | Available |
+| [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
+| [test/](test/) | Recovery fixtures and one end-to-end smoke test | Full suite planned for stage 1b |
+| [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
 | `ui/` | Owner and guardian interfaces | Planned for stage 3 |
 
 ## Toolchain
 
 Stage 1 targets Solidity **0.9.0**, published as a stable release on 2026-12-08. [Solidity release announcement](https://www.soliditylang.org/blog/2026/12/08/solidity-0.9.0-release-announcement/)
 
-Install `foundryup` using the Foundry installation guide, then run `foundryup` in a new shell to install Forge. The contracts, tests, and configuration are coming in stage 1. Once they land, run these commands from the repository root. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
+Install `foundryup` using the Foundry installation guide, then run `foundryup` in a new shell to install Forge. From the repository root, build the contracts, run the smoke test, and check formatting. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
 
 ```sh
 forge build
@@ -74,4 +74,4 @@ forge fmt --check
 
 ## License
 
-[CC0-1.0](LICENSE)
+Project code and documentation use [CC0-1.0](LICENSE). The vendored forge-std test library is available under [MIT](lib/forge-std/LICENSE-MIT) or [Apache-2.0](lib/forge-std/LICENSE-APACHE).
