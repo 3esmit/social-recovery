@@ -1,5 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import type { Address } from 'viem'
+import { FileDrop } from '../../ui/FileDrop'
+import { Icon } from '../../ui/Icon'
 import { AddressChip } from '../../ui/shared'
 
 import { BackupFiles, type EncodedKit } from '../../ui/BackupFiles'
@@ -18,8 +20,8 @@ export function UnlockForm({ busy, onUnlock }: {
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const password = useRef<HTMLInputElement>(null)
-  const kitFile = useRef<HTMLInputElement>(null)
-  const locatorFile = useRef<HTMLInputElement>(null)
+  const kitFile = useRef<File | undefined>(undefined)
+  const locatorFile = useRef<File | undefined>(undefined)
   const kitText = useRef<HTMLTextAreaElement>(null)
   const locatorText = useRef<HTMLTextAreaElement>(null)
 
@@ -41,8 +43,8 @@ export function UnlockForm({ busy, onUnlock }: {
           return
         }
       } else {
-        const kitBackup = kitFile.current?.files?.[0]
-        const receipt = locatorFile.current?.files?.[0]
+        const kitBackup = kitFile.current
+        const receipt = locatorFile.current
         if (!kitBackup || !receipt || !kitBackup.size || !receipt.size || kitBackup.size > kitLimit || receipt.size > locatorLimit) {
           setError('Choose your encrypted kit (up to 2 MB) and its separate backup receipt (up to 4 KB).')
           return
@@ -61,21 +63,25 @@ export function UnlockForm({ busy, onUnlock }: {
   }
 
   return <form className="flow-body" onSubmit={unlock}>
-    <h2>Open your recovery kit</h2>
+    <h2 className="icon-heading"><Icon name="lock" size={20}/> Open your recovery kit</h2>
     <p>Use the encrypted kit and the receipt you saved separately when you set up protection. Your password unlocks them on this device.</p>
     <fieldset disabled={busy || reading}><legend>Where are your backups?</legend>
-      <label><input type="radio" name="backup-source" checked={!paste} onChange={() => setPaste(false)} /> Choose files</label>
-      <label><input type="radio" name="backup-source" checked={paste} onChange={() => setPaste(true)} /> Paste backup text</label>
+      <div className="backup-source">
+        <label><input type="radio" name="backup-source" checked={!paste} onChange={() => setPaste(false)} /> Choose files</label>
+        <label><input type="radio" name="backup-source" checked={paste} onChange={() => { kitFile.current = undefined; locatorFile.current = undefined; setPaste(true) }} /> Paste backup text</label>
+      </div>
       {paste ? <>
         <label>Encrypted kit text<textarea ref={kitText} data-testid="kit-text" maxLength={kitLimit} spellCheck={false} required /></label>
         <label>Backup receipt text<textarea ref={locatorText} data-testid="locator-text" maxLength={locatorLimit} spellCheck={false} required /></label>
-      </> : <>
-        <label>Encrypted recovery kit<input ref={kitFile} type="file" data-testid="kit-file" accept=".json,.smr,.smr1,application/json,application/octet-stream" required /></label>
-        <label>Backup receipt<input ref={locatorFile} type="file" data-testid="locator-file" accept=".json,application/json" required /></label>
-      </>}
+      </> : <div className="file-grid">
+        <FileDrop label="Encrypted recovery kit" testId="kit-file" accept=".json,.smr,.smr1,application/json,application/octet-stream"
+          limit={kitLimit} limitLabel="2 MB" disabled={busy || reading} onFile={file => { kitFile.current = file }}/>
+        <FileDrop label="Backup receipt" testId="locator-file" accept=".json,application/json"
+          limit={locatorLimit} limitLabel="4 KB" disabled={busy || reading} onFile={file => { locatorFile.current = file }}/>
+      </div>}
       <label>Recovery password<input ref={password} data-testid="recovery-password" type={show ? 'text' : 'password'} autoComplete="off" spellCheck={false} required /></label>
-      <label><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} /> Show password</label>
-      <button data-testid="unlock-kit">Unlock kit</button>
+      <label><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} /> <Icon name="eye"/> Show password</label>
+      <button data-testid="unlock-kit"><Icon name="lock"/> Unlock kit</button>
     </fieldset>
     {error && <p role="alert" className="error">{error}</p>}
   </form>
@@ -125,20 +131,22 @@ export function SuccessorForm({ wallet, account, busy, onPrepare }: {
       : <p>Connect the wallet you want to use as the new owner before continuing.</p>}
     <fieldset disabled={busy || preparing || !wallet}><legend>Protect the account after recovery</legend>
       <p>Your friends and their voting weights carry over. Choose a password for the next kit. You’ll need it for any future recovery.</p>
-      <label>Password for your next kit<input ref={password} data-testid="successor-password" type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} required /></label>
-      <label>Confirm your next password<input ref={confirmation} data-testid="successor-password-confirm" type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} required /></label>
-      <label><input type="checkbox" checked={visible} onChange={e => setVisible(e.target.checked)} /> Show passwords</label>
+      <div className="successor-passwords">
+        <label>Password for your next kit<input ref={password} data-testid="successor-password" type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} required /></label>
+        <label>Confirm your next password<input ref={confirmation} data-testid="successor-password-confirm" type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} required /></label>
+      </div>
+      <label><input type="checkbox" checked={visible} onChange={e => setVisible(e.target.checked)} /> <Icon name="eye"/> Show passwords</label>
       <label>Your name (optional)<input ref={name} data-testid="request-label" maxLength={120} /></label>
       <label>Message for your friends (optional)<textarea ref={message} data-testid="request-message" maxLength={512} /></label>
       <p>Include only details you want to share with your friends. Keep your password and backup private.</p>
-      <button data-testid="prepare-successor">Prepare my next kit</button>
+      <button data-testid="prepare-successor" aria-busy={preparing || undefined}>Prepare my next kit <Icon name="arrow"/></button>
     </fieldset>
     {error && <p role="alert" className="error">{error}</p>}
   </form>
 }
 
 export function BackupForm({ kit, busy, onContinue }: { kit: EncodedKit; busy: boolean; onContinue(): void }) {
-  return <section className="flow-body">
+  return <section className="backup-step">
     <h2>Save your next recovery kit</h2>
     <p>Once recovery finishes, you’ll use these new backups. Keep the encrypted kit where you can reach it after losing this device. Keep its receipt separately.</p>
     <BackupFiles kit={kit} busy={busy} onContinue={onContinue} actionLabel="Create invitations" actionTestId="make-invitations" />

@@ -42,6 +42,10 @@ Open the app at [localhost:5173](http://localhost:5173). The launcher starts a f
 3. Send one invitation to Alice and another to Carol. Open each in its own browser session, select the invited wallet, check the requested destination with the requester and sign. Return both response links to the requester.
 4. With 100 points, prepare the proof and schedule. Advance the local clock again and finalize. The status page now shows #4 as owner at epoch 2. Open the successor kit in a fresh session to verify the new backup.
 
+### Screenshots
+
+The browser scenario captures every UI kit flow at 1280×900 and key mobile screens at 375×812. See the component mapping and capture inventory in [docs/uikit.md](docs/uikit.md). The gallery below uses the eight original screenshot paths.
+
 ![The owner checks three friends and their weights before saving the recovery kit.](app/e2e/screenshots/protect-review.png)
 
 ![A guardian reviews the proposed owner, network and deadline before signing.](app/e2e/screenshots/guardian-approve.png)
@@ -49,6 +53,8 @@ Open the app at [localhost:5173](http://localhost:5173). The launcher starts a f
 ![The requester collects replies from the selected friends before scheduling.](app/e2e/screenshots/recover-progress.png)
 
 Other screens show the [landing page](app/e2e/screenshots/landing.png), [protection status](app/e2e/screenshots/status.png), [local proof generation](app/e2e/screenshots/proving.png), [queued recovery](app/e2e/screenshots/queued.png) and [completed recovery](app/e2e/screenshots/recovery-success.png).
+
+The app bundles Inter (400/600/700), Playfair Display (400/700) and Cascadia Mono (400/600/700) with Vite. All three use the SIL Open Font License 1.1 (OFL-1.1). The license notices ship with the build. [Inter](app/public/fonts/licenses/inter.txt) · [Playfair Display](app/public/fonts/licenses/playfair-display.txt) · [Cascadia Mono](app/public/fonts/licenses/cascadia-mono.txt)
 
 ## Build and test
 
@@ -76,7 +82,7 @@ npm --prefix app test
 npm --prefix app run build
 ```
 
-**Browser end to end.** Stop any running demo so ports 5173 and 8545 are free. Playwright starts its own fresh deployment, runs the real Web Worker prover, checks the owner and epoch onchain and reopens the successor kit in a fresh context. Set `SMR_UPDATE_SCREENSHOTS=1` on the test command to refresh the PNGs in `app/e2e/screenshots/`. [Browser scenario](app/e2e/recover.spec.ts)
+**Browser end to end.** Stop any running demo so ports 5173 and 8545 are free. Playwright starts its own fresh deployment, runs the real Web Worker prover, checks the owner and epoch onchain and reopens the successor kit in a fresh context. Set `SMR_UPDATE_SCREENSHOTS=1` on the test command to refresh the eight original PNGs in `app/e2e/screenshots/` and the UI kit captures in `app/e2e/screenshots/uikit/`. [Browser scenario](app/e2e/recover.spec.ts)
 
 ```sh
 export PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers

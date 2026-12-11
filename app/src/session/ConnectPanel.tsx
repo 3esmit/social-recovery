@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AddressChip } from '../ui/shared'
+import { Icon } from '../ui/Icon'
+import { AddressChip, Badge, shortAddress } from '../ui/shared'
 import { useAppSession } from './AppSession'
 import './connect.css'
 
@@ -33,20 +34,28 @@ export function ConnectPanel() {
           picker.current?.querySelector('summary')?.focus()
         }
       }}>
-      <summary data-testid="wallet-menu">
-        <span className={walletAddress && !wrongChain ? 'connection-dot connected' : 'connection-dot'} aria-hidden="true" />
-        <span>{title}</span>
-        <span className="connection-network">{currentNetwork}</span>
+      <summary data-testid="wallet-menu" className={wrongChain ? 'wrong-network' : walletAddress ? 'wallet-is-connected' : undefined}>
+        {walletAddress && !wrongChain ? <span className="connection-dot" aria-hidden="true"/> : <Icon name={wrongChain ? 'warning' : 'wallet'}/>}
+        <span className="wallet-identity">
+          <span>{title}</span>
+          {walletAddress && <small className="connection-network">{wrongChain ? 'Wrong network · ' : ''}{currentNetwork}</small>}
+        </span>
+        {walletAddress && !demo && <code className="wallet-short-address">{shortAddress(walletAddress)}</code>}
+        <Icon name="chevron" size={14}/>
       </summary>
       <div className="wallet-options">
-        {walletAddress && <div className="wallet-connected">
-          <span>{kind === 'demo' ? 'Demo wallet' : 'Browser wallet'}</span>
-          <AddressChip address={walletAddress} />
-        </div>}
-        <button type="button" data-testid="connect-injected" className="secondary" disabled={pending}
-          onClick={() => void session.connectBrowser()}>{kind === 'browser' ? 'Reconnect browser wallet' : 'Connect browser wallet'}</button>
+        <div className="wallet-connected">
+          <div className="wallet-line"><strong>{walletAddress ? 'Connected wallet' : 'Wallet connection'}</strong>
+            {walletAddress && <Badge tone={wrongChain ? 'warning' : 'success'}>{wrongChain ? 'Wrong network' : 'Connected'}</Badge>}</div>
+          {walletAddress && <AddressChip address={walletAddress}/>}
+        </div>
+        <div className="wallet-networks">
+          <span className="caption">Network</span>
+          <div className="wallet-line"><span className="icon-heading"><Icon name="link"/> {networkName}</span>
+            {walletAddress && !wrongChain && <Icon name="check"/>}</div>
+        </div>
         {import.meta.env.DEV && session.demoAccounts.length > 0 && <label className="wallet-demo">
-          Demo wallet (local test chain only)
+          <span className="wallet-line">Demo wallet (local test chain only) <Badge>Demo only</Badge></span>
           <select data-testid="demo-wallet-select" disabled={pending} value={kind === 'demo' ? walletAddress ?? '' : ''}
             onChange={event => {
               const selected = session.demoAccounts.find(a => a.address === event.target.value)
@@ -57,12 +66,14 @@ export function ConnectPanel() {
               <option key={account.address} value={account.address}>{account.label} · {roles[index]}</option>)}
           </select>
         </label>}
-        {walletAddress && <button type="button" className="text-button" data-testid="disconnect-wallet"
+        <button type="button" data-testid="connect-injected" className="secondary" disabled={pending} aria-busy={pending || undefined}
+          onClick={() => void session.connectBrowser()}>{kind === 'browser' ? 'Reconnect browser wallet' : 'Connect browser wallet'}</button>
+        {walletAddress && <button type="button" className="text-button danger-text" data-testid="disconnect-wallet"
           onClick={session.disconnect}>Disconnect wallet</button>}
         {pending && <p role="status">Connecting to your wallet…</p>}
       </div>
     </details>
-    {wrongChain && <div className="wallet-notice" role="alert">
+    {wrongChain && <div className="wallet-notice notice warning" role="alert">
       <p>Your wallet is on {currentNetwork}. Switch to {networkName} to continue.</p>
       <button type="button" data-testid="switch-network" className="secondary" disabled={pending}
         onClick={() => void session.switchNetwork()}>Switch to {networkName}</button>

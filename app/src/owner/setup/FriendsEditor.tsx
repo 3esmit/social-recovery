@@ -4,6 +4,7 @@ import { normalize } from 'viem/ens'
 import type { RecoveryBackend } from '../../backends/types'
 import type { EnrollmentFriend } from '../../core/smr/kit'
 import { nonzeroAddress, sanitizeDisplayText } from '../../core/validation'
+import { Icon } from '../../ui/Icon'
 import { AddressChip } from '../../ui/shared'
 import { summarizeWeights } from './weights'
 
@@ -75,13 +76,27 @@ export function FriendsEditor({ backend, networkName, friends, onChange, thresho
     }
   }
 
-  return <div className="friends-editor">
+  return <div className="flow-body friends-editor">
+    <h2>Trusted friends</h2>
     <p>Choose people who will recognize you if you lose your wallet. Their names and points are private.</p>
-    <fieldset disabled={lookingUp || friends.length >= 64}>
+    {friends.length === 0 ? <div className="friends-empty">
+      <Icon name="friends" size={28}/><h3>No friends added yet</h3>
+    </div> : <div className="friend-table">
+      <div className="friend-table-head" aria-hidden="true"><span>Name</span><span>Address or ENS</span><span>Weight</span></div>
+      <ul aria-label="Your recovery friends" className="friend-list">
+        {friends.map((friend, i) => <li key={friend.address}>
+          <strong>{friend.label || `Friend ${i + 1}`}</strong><AddressChip address={friend.address}/>
+          <span>{friend.weight} {friend.weight === 1 ? 'point' : 'points'}<small>{walletKind(friend.kind)}</small></span>
+          <button type="button" className="icon-button secondary" aria-label={`Remove ${friend.label || 'friend ' + (i + 1)}`}
+            onClick={() => { onChange(friends.filter((_, index) => i !== index)); edit() }}><Icon name="trash"/></button>
+        </li>)}
+      </ul>
+    </div>}
+    <fieldset className="friend-fields" disabled={lookingUp || friends.length >= 64}>
       <legend>Add a recovery friend</legend>
       <label>Friend’s wallet address or ENS name
         <input data-testid="friend-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
-          maxLength={255} onChange={e => { edit(); setIdentifier(e.target.value) }} placeholder="Address or name.eth" />
+          maxLength={255} aria-invalid={Boolean(error) || undefined} aria-describedby={error ? 'friend-error' : undefined} onChange={e => { edit(); setIdentifier(e.target.value) }} placeholder="Address or name.eth" />
       </label>
       <label>Name or contact hint (optional)
         <input data-testid="friend-label" value={label} maxLength={160} onChange={e => { edit(); setLabel(e.target.value) }} />
@@ -98,23 +113,17 @@ export function FriendsEditor({ backend, networkName, friends, onChange, thresho
       </label>
       {pending && <div className="notice" role="status"><p>{pending.ensName} points to <AddressChip address={pending.address} /> on {networkName}.
         {' '}Confirm this {walletKind(pending.kind).toLowerCase()} with your friend. Later name changes won’t change who can sign.</p></div>}
-      {error && <p role="alert" className="error">{error}</p>}
-      <button data-testid="friend-add" type="button" disabled={!identifier.trim() || lookingUp} onClick={() => void addFriend()}>
-        {lookingUp ? 'Checking name…' : pending ? 'Confirm and add friend' : identifier.trim() && !/^0x/i.test(identifier.trim()) ? 'Check ENS name' : 'Add friend'}
+      {error && <p id="friend-error" role="alert" className="error">{error}</p>}
+      <button data-testid="friend-add" className="secondary compact" type="button" aria-busy={lookingUp || undefined}
+        disabled={!identifier.trim() || lookingUp} onClick={() => void addFriend()}>
+        {!lookingUp && <Icon name="plus"/>}{lookingUp ? 'Checking name…' : pending ? 'Confirm and add friend' : identifier.trim() && !/^0x/i.test(identifier.trim()) ? 'Check ENS name' : 'Add friend'}
       </button>
     </fieldset>
-    {friends.length > 0 && <ul aria-label="Your recovery friends" className="friend-list">
-      {friends.map((friend, i) => <li key={friend.address}>
-        <strong>{friend.label || `Friend ${i + 1}`}</strong>{' '}<AddressChip address={friend.address} /><span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span>
-        <button type="button" className="secondary" aria-label={`Remove ${friend.label || 'friend ' + (i + 1)}`}
-          onClick={() => { onChange(friends.filter((_, index) => i !== index)); edit() }}>Remove</button>
-      </li>)}
-    </ul>}
     <label>How many points are needed to recover?
       <input type="number" min={1} max={16 * 65535} step={1} data-testid="setup-threshold" value={threshold || ''}
         onChange={e => onThreshold(Number(e.target.value))} />
     </label>
-    <div aria-live="polite" data-testid="friend-summary" className="summary">
+    <div aria-live="polite" data-testid="friend-summary" className="threshold-status">
       <p><strong>{summary.total} points available</strong> · {threshold} needed</p><p>{summary.description}</p>
     </div>
   </div>

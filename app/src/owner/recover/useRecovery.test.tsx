@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getAddress, hexToBytes, toHex, type Hex } from 'viem'
 import vector from '../../../../test/vectors/smr-ui.json'
@@ -230,4 +230,44 @@ it('allows permissionless expiry only after the last execution second', async ()
   await action(() => flow().complete(true))
   expect(backend.expire).toHaveBeenCalledWith(context, digest)
   expect(flow().state).toMatchObject({ epoch, owner: state.owner, active: policy, queued: null })
+})
+
+it('lets only the current owner cancel the exact scheduled recovery', async () => {
+  const { backend, flow, collect, state } = setup()
+  await collect()
+  await action(() => flow().schedule())
+  await action(() => flow().cancel(newOwner), false)
+  expect(backend.veto).not.toHaveBeenCalled()
+  const scheduled = state.queued!
+  state.queued = { ...scheduled, digest: tx }
+  await action(() => flow().cancel(state.owner), false)
+  expect(backend.veto).not.toHaveBeenCalled()
+
+  state.queued = scheduled
+  backend.veto.mockImplementationOnce(async () => { state.queued = null; return tx })
+  await action(() => flow().cancel(state.owner))
+  expect(backend.veto).toHaveBeenCalledExactlyOnceWith(context, digest)
+  expect(backend.waitForSuccess).toHaveBeenLastCalledWith(tx)
+  expect(flow().state).toMatchObject({ owner: state.owner, active: policy, epoch, queued: null })
+})
+
+it('cancels the in-browser proof without submitting or discarding collected signatures', async () => {
+  const { backend, flow, collect } = setup()
+  await collect()
+  vi.mocked(proveRecovery).mockImplementationOnce((_, __, ___, signal) => new Promise((resolve, reject) => {
+    if (!signal) return resolve(proof)
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  let scheduled: Promise<boolean>
+  act(() => { scheduled = flow().schedule() })
+  await waitFor(() => expect(flow().proving).toBe(true))
+  await act(async () => {
+    flow().cancelProof()
+    expect(await scheduled).toBe(false)
+  })
+  expect(flow().proving).toBe(false)
+  expect(backend.schedule).not.toHaveBeenCalled()
+  expect(Object.values(flow().replies)).toHaveLength(approvals.length)
+  await action(() => flow().schedule())
+  expect(backend.schedule).toHaveBeenCalledOnce()
 })

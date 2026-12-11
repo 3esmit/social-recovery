@@ -5,39 +5,48 @@ import { OwnerSetup } from './owner/setup/OwnerSetup'
 import { StatusPage } from './owner/status/StatusPage'
 import { OwnerRecovery } from './owner/recover/OwnerRecovery'
 import { routePath, useRoute } from './ui/router'
+import { Icon, type IconName } from './ui/Icon'
+import heroIllustration from './assets/hero-illustration.jpg'
 
-type IconName = 'key' | 'friends' | 'status'
-function ActionIcon({ name }: { name: IconName }) {
-  return <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-    {name === 'key' ? <><path d="M14 4a6 6 0 0 0-7.4 7.5L2.5 16v4h4v-2.5H9V15l2-2a6 6 0 0 0 3-9Z"/><circle cx="13" cy="7.5" r="1"/></> :
-      name === 'friends' ? <><circle cx="9" cy="8" r="3.2"/><path d="M2.5 19v-1a6.5 6.5 0 0 1 13 0v1M16 5.4a3.2 3.2 0 0 1 0 6.1M18 14a5 5 0 0 1 3.5 4.8"/></> :
-      <><path d="m12 2 8 3v6c0 5-3.4 8.4-8 11-4.6-2.6-8-6-8-11V5z"/><path d="m8 11 3 3 5-5"/></>}
-  </svg>
-}
-
-function Choice({ href, title, text, icon, accent = false, testId }: {
-  href: string; title: string; text: string; icon: IconName; accent?: boolean; testId: string
+function Choice({ href, title, text, icon, testId }: {
+  href: string; title: string; text: string; icon: IconName; testId: string
 }) {
-  return <a className={'choice-card ' + (accent ? 'guardian-choice' : 'owner-choice')} href={href} data-testid={testId}>
-    <span className="choice-icon"><ActionIcon name={icon}/></span>
-    <div><h2>{title}</h2><p>{text}</p></div><span className="choice-arrow" aria-hidden="true">↗</span>
+  return <a className="choice-card" href={href} data-testid={testId}>
+    <span className="choice-icon"><Icon name={icon} size={44}/></span>
+    <div><h2>{title}</h2><p>{text}</p></div>
   </a>
 }
 
 function Landing() {
   return <>
     <section className="landing-hero">
-      <div className="hero-copy"><h1>Account recovery</h1>
-        <p>Set up a password and choose friends you trust. If you lose your wallet key, they can help you get your account back.</p>
+      <div className="hero-copy">
+        <p className="hero-eyebrow">Social Recovery</p>
+        <h1>Keep your wallet safe with the people you trust.</h1>
+        <p>Protect your account with a password and a circle of trusted friends. If you lose your key, they can help you recover access without ever seeing your funds.</p>
+        <div className="actions">
+          <a className="button-link" href="#get-started">Get started</a>
+          <a className="button-link text-button" href="#how-recovery-works" onClick={() => {
+            const details = document.querySelector<HTMLDetailsElement>('#how-recovery-works')
+            if (details) details.open = true
+          }}>How recovery works <Icon name="arrow"/></a>
+        </div>
+        <ul className="hero-benefits">
+          <li><Icon name="check" size={12}/> Non-custodial</li>
+          <li><Icon name="check" size={12}/> Encrypted backups</li>
+          <li><Icon name="check" size={12}/> Proofs run on your device</li>
+        </ul>
       </div>
-      <div className="hero-art" aria-hidden="true">
-        <i className="orbit"/><i className="portrait portrait-owner"/><i className="portrait portrait-friend-a"/><i className="portrait portrait-friend-b"/>
-      </div>
+      <img className="hero-art" src={heroIllustration} width="396" height="396" alt="A person holding a wallet and key, surrounded by four trusted friends."/>
     </section>
-    <nav className="choice-grid" aria-label="Choose how to get started">
-      <Choice href="/owner" title="I want to protect or recover my account" text="Set up protection, check its status, or ask your friends for help." icon="key" testId="landing-owner"/>
-      <Choice href="/guardian" title="A friend asked me to help" text="Open a request, check it with your friend, and send your approval." icon="friends" accent testId="landing-guardian"/>
+    <nav id="get-started" className="choice-grid" aria-label="Choose how to get started">
+      <Choice href="/owner" title="I want to protect or recover my account" text="Set up trusted guardians or start recovering a lost wallet." icon="shield" testId="landing-owner"/>
+      <Choice href="/guardian" title="A friend asked me to help" text="Review a recovery request and share your approval safely." icon="friends" testId="landing-guardian"/>
     </nav>
+    <details className="disclosure" id="how-recovery-works">
+      <summary>How recovery works</summary>
+      <p>Choose trusted friends and save your encrypted kit and receipt. To recover, open both with your password and ask your friends to verify your new wallet and sign. After the waiting period, the new wallet can take control.</p>
+    </details>
   </>
 }
 
@@ -45,8 +54,8 @@ function OwnerHome() {
   return <>
     <div className="page-heading"><h1>Your account</h1><p>Choose what you want to do with your smart account.</p></div>
     <nav className="choice-grid owner-actions" aria-label="Account actions">
-      <Choice href="/owner/setup" title="Protect my account" text="Choose your friends and save your kit. Activate protection after the waiting period." icon="status" testId="owner-protect"/>
-      <Choice href="/owner/recover" title="Recover my account" text="Open your kit, prepare the next one and ask your friends to approve your new wallet." icon="key" accent testId="owner-recover"/>
+      <Choice href="/owner/setup" title="Protect my account" text="Choose your friends and save your kit. Activate protection after the waiting period." icon="shield" testId="owner-protect"/>
+      <Choice href="/owner/recover" title="Recover my account" text="Open your kit, prepare the next one and ask your friends to approve your new wallet." icon="key" testId="owner-recover"/>
       <Choice href="/owner/status" title="Check protection" text="See when a change is ready, manage approvals or finish a scheduled recovery." icon="friends" testId="owner-status"/>
     </nav>
   </>
@@ -79,20 +88,23 @@ function Pages() {
       main.current?.focus()
     }}>Skip to content</a>
     <header className="site-header"><div className="header-inner">
-      <a className="brand" href="/" aria-label="Social Recovery home"><span className="brand-mark" aria-hidden="true"><ActionIcon name="key"/></span>Social Recovery</a>
-      {path !== '/' && <ConnectPanel/>}
+      <a className="brand" href="/" aria-label="Social Recovery home"><span className="brand-mark" aria-hidden="true"><Icon name="brand" size={24}/></span>Social Recovery</a>
+      <ConnectPanel/>
     </div></header>
     <main className={'workspace ' + (path === '/' ? 'landing' : 'flow-page')} id="main-content" tabIndex={-1} ref={main}>
-      {path !== '/' && <a className="page-back" href={ownerSubpage ? '/owner' : '/'}><span aria-hidden="true">← </span>{ownerSubpage ? 'Your account' : 'Home'}</a>}
+      {path !== '/' && <a className="page-back" href={ownerSubpage ? '/owner' : '/'}><Icon name="back"/>{ownerSubpage ? 'Your account' : 'Home'}</a>}
       {path === '/' && <Landing/>}
       {path === '/owner' && <OwnerHome/>}
       {(path === '/owner/setup' || keepSetup) && <OwnerSetup active={path === '/owner/setup'} onBackupPendingChange={setKeepSetup}/>}
       {path === '/owner/status' && <StatusPage key={route}/>}
       {(path === '/owner/recover' || visitedRecovery) && <OwnerRecovery active={path === '/owner/recover'}/>}
       {path === '/guardian' && <GuardianPage/>}
-      {!Object.hasOwn(pageTitles, path) && <section><h1>Page unavailable</h1><p>This address doesn’t open a recovery page. <a href="/">Return home to get started.</a></p></section>}
+      {!Object.hasOwn(pageTitles, path) && <section className="card state-card"><span className="state-icon"><Icon name="key" size={32}/></span>
+        <h1>Page unavailable</h1><p>This address doesn’t open a recovery page. If a friend sent you the link, ask them for a fresh invitation.</p>
+        <a href="/" className="button-link secondary">Return home to get started.</a>
+      </section>}
     </main>
-    <footer className="site-footer"><div className="footer-inner"><span>Unaudited prototype. Use a test account without real funds.</span></div></footer>
+    <footer className="site-footer"><div className="footer-inner"><div><strong>Social Recovery</strong><p>Unaudited prototype. Use a test account without real funds.</p></div></div></footer>
   </div>
 }
 

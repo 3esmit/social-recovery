@@ -3,7 +3,7 @@ import { isAddressEqual, type Address, type Hash } from 'viem'
 import { TransactionNotAppliedError, type RecoveryBackend, type RecoveryState } from '../../backends/types'
 import { recoveryDigest, type Recovery } from '../../core/smr/model'
 
-type Action = 'activate' | 'cancel' | 'invalidate' | 'veto' | 'finalize' | 'expire' | 'advance'
+type Action = 'activate' | 'cancel' | 'invalidate' | 'veto' | 'finalize' | 'expire' | 'advance' | 'uninstall'
 type Submitted = {
   hash: Hash
   action: Action
@@ -22,6 +22,10 @@ function confirmedMessage({ action, before, request }: Submitted, after: Recover
       if (!after.pendingPolicy && after.epoch === before.epoch && after.active?.commitment === before.active?.commitment) {
         return after.active ? 'Change cancelled. Your current protection is still active.' : 'First setup cancelled. You can propose a new setup.'
       }
+      break
+    case 'uninstall':
+      if (!after.installed && !after.active && !after.pendingPolicy && !after.queued &&
+          after.epoch === before.epoch && isAddressEqual(after.owner, before.owner)) return 'Recovery protection was uninstalled.'
       break
     case 'invalidate':
       if (after.epoch === before.epoch && after.nonce === before.nonce + 1n) {
@@ -99,7 +103,7 @@ export function useProtectionStatus(backend: RecoveryBackend, account: Address, 
       const before = await backend.readState(account)
       const context = { chainId: backend.deployment.chainId, module: backend.deployment.module, account }
       if (writable.current !== backend) throw new Error(changed)
-      const ownerAction = action === 'invalidate' || action === 'veto' || action === 'cancel'
+      const ownerAction = action === 'invalidate' || action === 'veto' || action === 'cancel' || action === 'uninstall'
       if (!before.installed || (ownerAction && (!walletAddress || !isAddressEqual(before.owner, walletAddress)))) {
         throw new Error(changed)
       }
@@ -115,6 +119,14 @@ export function useProtectionStatus(backend: RecoveryBackend, account: Address, 
               proposal.activateAfter !== state.pendingPolicy.activateAfter) throw new Error(changed)
           if (action === 'activate' && (queued || before.blockTimestamp < proposal.activateAfter)) throw new Error(changed)
           hash = action === 'activate' ? await backend.activatePolicy(context, proposal) : await backend.cancelPolicyChange(context, proposal)
+          break
+        case 'uninstall':
+          if (before.epoch !== state.epoch || before.nonce !== state.nonce ||
+              before.active?.commitment !== state.active?.commitment ||
+              before.pendingPolicy?.candidate.commitment !== state.pendingPolicy?.candidate.commitment ||
+              before.pendingPolicy?.activateAfter !== state.pendingPolicy?.activateAfter ||
+              before.queued?.digest !== state.queued?.digest) throw new Error(changed)
+          hash = await backend.uninstall(context)
           break
         case 'invalidate':
           if (!before.active || queued || before.epoch !== state.epoch || before.nonce !== state.nonce) throw new Error(changed)

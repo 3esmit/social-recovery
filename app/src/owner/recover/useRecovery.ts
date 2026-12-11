@@ -35,6 +35,8 @@ export function useRecovery(backend: RecoveryBackend | null, active = true) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
+  const [proving, setProving] = useState(false)
+  const proofSignal = useRef<AbortSignal | null>(null)
   const [confirming, setConfirming] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const pending = useRef<Hex | null>(null)
@@ -57,6 +59,7 @@ export function useRecovery(backend: RecoveryBackend | null, active = true) {
     setError('')
     setPollError('')
     setConfirming(false)
+    setProving(false)
   }, [clearPrivate])
 
   const identity = backend && [backend.deployment.chainId, backend.deployment.module, backend.deployment.account, backend.deployment.manifestDigest].join('/')
@@ -182,9 +185,15 @@ export function useRecovery(backend: RecoveryBackend | null, active = true) {
         signal.throwIfAborted()
         const {witness, tag} = buildWitness(open.restored.scope, open.restored.key, open.restored.guardians, open.restored.threshold, digest, chosen)
         let proof: Hex
+        proofSignal.current = signal
+        setProving(true)
         try {
           proof = await proveRecovery(witness, open.locator.manifestDigest, s => { if (!signal.aborted) setBusy(s) }, signal, context.chainId)
         } finally {
+          if (proofSignal.current === signal) {
+            proofSignal.current = null
+            setProving(false)
+          }
           witness.key.fill(0)
           witness.root.fill(0)
           witness.threshold = witness.count = 0
@@ -288,6 +297,30 @@ export function useRecovery(backend: RecoveryBackend | null, active = true) {
     })
   }
 
-  return {open, prepared, book, scheduled, replies, excluded, state, busy, confirming, error: error || pollError,
-    unlock, prepare, invite, collect, select, schedule, advance, complete, reset}
+  function cancelProof() {
+    const job = controller.current
+    if (job && job.signal === proofSignal.current) job.abort()
+  }
+
+  function cancel(walletAddress: Address | null) {
+    return run('Cancelling your recovery…', 'The recovery could not be cancelled. Check the connected owner wallet and current account status.', async (b, signal) => {
+      if (!scheduled || !walletAddress) throw new Error('No scheduled recovery or connected wallet')
+      const {context, digest} = scheduled
+      const latest = await b.readState(context.account)
+      if (latest.queued?.digest !== digest || !isAddressEqual(latest.owner, walletAddress)) {
+        setState(latest)
+        throw new RecoveryNotice('The recovery or current owner has changed. Check protection status.')
+      }
+      signal.throwIfAborted()
+      const hash = await b.veto(context, digest)
+      await b.waitForSuccess(hash)
+      const next = await b.readState(context.account)
+      signal.throwIfAborted()
+      setState(next)
+      if (next.queued?.digest === digest) throw new RecoveryNotice('The recovery is still scheduled. Check protection status.')
+    })
+  }
+
+  return {open, prepared, book, scheduled, replies, excluded, state, busy, confirming, proving, error: error || pollError,
+    unlock, prepare, invite, collect, select, schedule, cancelProof, advance, complete, cancel, reset}
 }

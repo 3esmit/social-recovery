@@ -1,0 +1,78 @@
+/* Colors · Light */
+:root {
+  --primary-forest-sage: #2C5E4F;
+  --primary-hover: #214A3E;
+  --primary-active: #18382E;
+  --primary-soft: #E9F1EE;
+  --primary-border: #AFC8BE;
+  --surface-warm-white: #FFFFFF;
+  --canvas-alabaster: #F7F5F0;
+  --surface-subtle: #EFECE5;
+  --surface-recessed: #E3DFD6;
+  --text-charcoal-ink: #1E2421;
+  --text-secondary: #4B5550;
+  --text-muted: #5F6963;
+  --text-disabled: #9CA39F;
+  --text-inverse: #FFFFFF;
+  --border-warm-stone: #DDD8CE;
+  --border-strong: #C0B9AC;
+  --focus-ring: #2C5E4F;
+  --focus-halo: rgba(44, 94, 79, 0.26);
+  --success-moss: #2E7D52;
+  --success-surface: #E7F4EC;
+  --success-border: #A5D4B8;
+  --success-text: #1F5D3B;
+  --warning-ochre: #B87B1E;
+  --warning-surface: #FBF3E2;
+  --warning-border: #E6C78E;
+  --warning-text: #85550E;
+  --error-crimson: #B83B3B;
+  --error-hover: #982E2E;
+  --error-active: #7B2222;
+  --error-surface: #FBEBEB;
+  --error-border: #E4A7A7;
+  --error-text: #962B2B;
+  --info-slate-blue: #3B6B8C;
+  --info-surface: #EAF2F7;
+  --info-border: #AFC9DC;
+  --info-text: #274D68;
+}
+/* Metrics · Default */
+:root {
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --radius-4: 4px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-20: 20px;
+  --radius-pill: 999px;
+}
+
+/* Foundations and board-specific typography */
+:root {
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-heading: "Playfair Display", Georgia, serif;
+  --font-mono: "Cascadia Mono", ui-monospace, monospace;
+  --type-display: 400 28px/34px var(--font-heading);
+  --type-h1: 400 24px/32px var(--font-heading);
+  --type-h2: 400 19px/26px var(--font-heading);
+  --type-h3: 400 16px/22px var(--font-heading);
+  --type-body: 400 13px/20px var(--font-ui);
+  --type-caption: 400 11px/16px var(--font-ui);
+  --type-address: 600 13px/18px var(--font-mono);
+  --type-hero: 400 42px/50px var(--font-heading);
+  --type-hero-body: 400 15px/24px var(--font-ui);
+  --type-choice: 400 22px/28px var(--font-heading);
+  --tracking-display: -.4px;
+  --tracking-h1: -.2px;
+  --tracking-h2: -.1px;
+  --tracking-caption: .1px;
+  --elevation-soft-card: 0 3px 10px rgb(30 36 33 / 7.06%), 0 1px 2px rgb(30 36 33 / 3.14%);
+  --elevation-popover: 0 10px 24px -2px rgb(30 36 33 / 11.76%), 0 2px 6px rgb(30 36 33 / 5.49%);
+  --danger-disabled: #DF9B9B;
+  --border-input: color-mix(in srgb, var(--border-strong), var(--text-muted) 55%);
+}

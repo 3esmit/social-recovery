@@ -3,20 +3,22 @@ import { isAddressEqual, type Address } from 'viem'
 import type { RecoveryBackend, RecoveryState } from '../../backends/types'
 import { recoveryDigest, type Recovery } from '../../core/smr/model'
 import { decodeFinalizeFragment } from '../../core/smr/payloads'
-import { AddressChip } from '../../ui/shared'
-import { duration, localDate } from '../../ui/time'
+import { Icon } from '../../ui/Icon'
+import { AddressChip, Countdown } from '../../ui/shared'
+import { localDate } from '../../ui/time'
 
 type Props = {
   backend: RecoveryBackend
   account: Address
   queue: NonNullable<RecoveryState['queued']>
   now: number
+  delay: number
   disabled: boolean
   isOwner: boolean
   submit: (action: 'veto' | 'expire' | 'finalize', request?: Recovery) => Promise<void>
 }
 
-export function QueuedRecovery({ backend, account, queue, now, disabled, isOwner, submit }: Props) {
+export function QueuedRecovery({ backend, account, queue, now, delay, disabled, isOwner, submit }: Props) {
   const { module, chainId } = backend.deployment
   const context = { chainId, module, account }
   const matches = (request: Recovery) => isAddressEqual(request.account, account) &&
@@ -50,15 +52,16 @@ export function QueuedRecovery({ backend, account, queue, now, disabled, isOwner
     } finally { setSearching(false) }
   }
 
-  return <section className="card" aria-labelledby="queued-recovery" data-testid="status-queued">
+  return <section className="card status-card queued-status" aria-labelledby="queued-recovery" data-testid="status-queued">
+    <span className="card-icon warning"><Icon name="clock" size={24}/></span>
     <h2 id="queued-recovery">A recovery is waiting</h2>
+    <Countdown seconds={queue.executeAfter - now} delay={delay} expired={expired}/>
     <p>Friends have approved this request. The current owner can cancel it until someone finishes the recovery.</p>
     <dl><dt>Opens</dt><dd>{localDate(queue.executeAfter)}</dd><dt>Closes</dt><dd>{localDate(queue.executeUntil)}</dd></dl>
-    {tooEarly && <p>Ready to finalize in about <span role="timer">{duration(queue.executeAfter - now)}</span>.</p>}
     {expired ? <p>The recovery window has closed. Anyone can clear the expired request.</p> :
       <p>Anyone with the public request and a wallet on this network can finish the recovery during its window.</p>}
     {request ? <p>Control will move to <AddressChip address={request.newOwner} />.</p> : !expired && <>
-      <button type="button" disabled={searching} onClick={() => void loadFromChain()}>
+      <button type="button" className="secondary" aria-busy={searching || undefined} disabled={searching} onClick={() => void loadFromChain()}>
         {searching ? 'Looking up the request…' : 'Find request on the network'}
       </button>
       <details open={Boolean(error) || undefined}><summary>Paste the public finish link</summary>
@@ -80,7 +83,7 @@ export function QueuedRecovery({ backend, account, queue, now, disabled, isOwner
         ? <button type="button" data-testid="status-expire" disabled={disabled} onClick={() => void submit('expire')}>Clear expired recovery</button>
         : <button type="button" data-testid="status-finalize" disabled={disabled || tooEarly || !request}
           onClick={() => request && void submit('finalize', request)}>Finalize recovery</button>}
-      <button type="button" data-testid="status-veto" disabled={disabled || !isOwner}
+      <button type="button" className="danger" data-testid="status-veto" disabled={disabled || !isOwner}
         onClick={() => void submit('veto')}>Cancel recovery</button>
     </div>
   </section>

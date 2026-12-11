@@ -39,6 +39,7 @@ function fixture({ canWrite = true, wallet = owner, demo = true } = {}) {
     activatePolicy: vi.fn(async () => tx),
     invalidateApprovals: vi.fn(async () => tx),
     veto: vi.fn(async () => tx),
+    uninstall: vi.fn(async () => tx),
     finalize: vi.fn(async () => tx),
     expire: vi.fn(async () => tx),
     waitForSuccess: vi.fn(async () => undefined),
@@ -221,4 +222,35 @@ it('requests a valid account before reading from a malformed status link', async
   fireEvent.click(button('Check account'))
   expect(await screen.findByText('Protection is off')).toBeTruthy()
   expect(backend.readState).toHaveBeenCalledWith(account)
+})
+
+it('requires confirmation before the current owner removes the module and its pending requests', async () => {
+  const { backend, update } = fixture()
+  update({ queued, nonce: 2n })
+  render(<StatusPage />)
+  await screen.findByText('A recovery is waiting')
+  fireEvent.click(screen.getByText('Uninstall recovery protection'))
+  const uninstall = button('Uninstall module')
+  expect(uninstall.disabled).toBe(true)
+  fireEvent.click(uninstall)
+  expect(backend.uninstall).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'I understand and want to remove recovery protection.' }))
+  expect(uninstall.disabled).toBe(false)
+  backend.waitForSuccess.mockImplementationOnce(async () => {
+    update({ installed: false, nonce: 0n, active: null, pendingPolicy: null, queued: null })
+  })
+  fireEvent.click(uninstall)
+  await screen.findByText('Recovery protection was uninstalled.')
+  expect(backend.uninstall).toHaveBeenCalledExactlyOnceWith(context)
+  expect(screen.getByText('Protection is off')).toBeTruthy()
+  expect(screen.queryByTestId('status-queued')).toBeNull()
+  expect(screen.queryByTestId('status-pending')).toBeNull()
+})
+
+it('keeps uninstall controls away from a connected relayer', async () => {
+  const { backend } = fixture({ wallet: newOwner })
+  render(<StatusPage />)
+  await screen.findByText('Your account is protected')
+  expect(screen.queryByText('Uninstall recovery protection')).toBeNull()
+  expect(backend.uninstall).not.toHaveBeenCalled()
 })
