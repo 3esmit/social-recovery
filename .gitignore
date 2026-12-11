@@ -1,0 +1,20 @@
+# Foundry
+out/
+cache/
+broadcast/
+# Node / UI
+node_modules/
+dist/
+.next/
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Env and secrets
+.env
+.env.*
+*.key
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
