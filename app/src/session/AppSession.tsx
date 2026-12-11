@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Address, EIP1193Provider, Hex } from 'viem'
+import type { Address, EIP1193Provider } from 'viem'
 import type { RecoveryBackend } from '../backends/types'
 import { configuredNetwork, loadLocalDeployment, localChainId, type DeploymentConnection } from '../local-deployment'
 import {
@@ -16,7 +16,6 @@ export interface AppSession {
   chainId: number
   networkName: string
   canWrite: boolean
-  signDigest?: (digest: Hex) => Promise<Hex>
   kind: 'demo' | 'browser' | null
   demoAccounts: readonly DemoAccount[]
   pending: boolean
@@ -59,7 +58,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     void load().catch(() => {
-      if (!controller.signal.aborted) setDeploymentError(import.meta.env.VITE_RECOVERY_CONTRACT
+      if (!controller.signal.aborted) setDeploymentError(configuredNetwork().chainId !== localChainId
         ? 'The recovery network is unavailable. Check the configured deployment and RPC, then retry.'
         : 'The local demo is unavailable. Start the demo launcher, then retry the connection.')
     })
@@ -74,16 +73,20 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Discard late browser permission replies and stale chain/account refreshes after a newer selection.
-  const connect = useCallback(async (next: () => Promise<Connection>, failure: string) => {
+  const connect = useCallback(async (next: () => Promise<Connection>, failure: string, refresh = false) => {
     const ticket = ++generation.current
-    setConnection(undefined)
+    // Keep provider listeners live until an account or network refresh settles.
+    if (!refresh) setConnection(undefined)
     setPending(true)
     setWalletError('')
     try {
       const result = await next()
       if (ticket === generation.current) setConnection(result)
     } catch {
-      if (ticket === generation.current) setWalletError(failure)
+      if (ticket === generation.current) {
+        setConnection(undefined)
+        setWalletError(failure)
+      }
     } finally {
       if (ticket === generation.current) setPending(false)
     }
@@ -93,7 +96,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!provider) return
     const refresh = () => { void connect(async () => ({ wallet: await connectInjectedWallet(provider, false), provider }),
-      'Your wallet connection changed. Connect the wallet again to continue.') }
+      'Your wallet connection changed. Connect the wallet again to continue.', true) }
     provider.on?.('accountsChanged', refresh)
     provider.on?.('chainChanged', refresh)
     provider.on?.('disconnect', disconnect)
@@ -157,7 +160,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={{
     backend, account: deployment?.account ?? null, walletAddress: wallet?.client.account.address ?? null,
     walletChainId, chainId: network.chainId, networkName: network.networkName, canWrite,
-    signDigest: canWrite ? wallet?.signRecoveryDigest : undefined, kind: wallet ? (provider ? 'browser' : 'demo') : null,
+    kind: wallet ? (provider ? 'browser' : 'demo') : null,
     demoAccounts, pending, deploymentError, walletError, connectBrowser, connectDemo, disconnect, switchNetwork, retryDeployment,
   }}>{children}</Context.Provider>
 }

@@ -1,88 +1,65 @@
-import type { Address, Hash, Hex } from 'viem';
+import type { Address, Hash, Hex } from 'viem'
+import type { Approval, Context, Policy, Recovery } from '../core/smr/model'
 
-/** A receipt or wallet replacement established that the requested transaction did not take effect. */
 export class TransactionNotAppliedError extends Error {}
+export type RecoveryContext = Context
 
-export interface RecoveryDeployment {
-  readonly chainId: number;
-  readonly recoveryContract: Address;
+/** Deployment addresses and verifier identities taken from the authenticated deployment manifest. */
+export interface RecoveryDeployment extends Context {
+  ens: Address
+  adapter: Address
+  generatedVerifier: Address
+  moduleCodeHash: Hex
+  hostCodeHash: Hex
+  adapterCodeHash: Hex
+  generatedVerifierCodeHash: Hex
+  verificationKeyId: Hex
+  manifestDigest: Hex
 }
 
-/** Carry the chain and singleton from the validated kit/request through to every write. */
-export interface RecoveryContext extends RecoveryDeployment {
-  readonly account: Address;
-}
-
-export interface RecoverySet {
-  publicHash: Hex;
-  setupDelay: bigint;
-  timestamp: bigint;
+export interface PendingPolicy {
+  targetEpoch: bigint
+  candidate: Policy
+  activateAfter: number
 }
 
 export interface RecoveryState {
-  active: RecoverySet | null;
-  pending: RecoverySet | null;
-  nonce: bigint;
-  pendingActivatesAt: bigint | null;
-  blockTimestamp: bigint;
+  installed: boolean
+  owner: Address
+  active: Policy | null
+  epoch: bigint
+  nonce: bigint
+  pendingPolicy: PendingPolicy | null
+  queued: { digest: Hex; executeAfter: number; executeUntil: number } | null
+  delay: number
+  verifier: Address
+  blockTimestamp: number
 }
 
-/** Required public fields of a guardian invitation. */
-export interface ApprovalCall extends RecoveryContext {
-  readonly calldest: Address;
-  readonly calldata: Hex;
-  readonly partialReveal: Hex;
-}
-
-export interface ApprovalIdentity {
-  readonly signer: Address;
-  readonly ensNode: Hex;
-}
-
-export interface SigningPayload extends ApprovalIdentity {
-  leafHash: Hex;
-  approveHash: Hex;
-  /** Exact digest for raw EIP-191 v0 signing. personal_sign introduces an incompatible prefix. */
-  signingHash: Hex;
-}
-
-export interface SignedApproval extends RecoveryContext, ApprovalIdentity {
-  readonly approveHash: Hex;
-  readonly signature: Hex;
-}
-
-export interface RecoveryExecution {
-  executeHash: Hex;
-  merkleRoot: Hex;
-  calldata: Hex;
-  guardians: readonly { leafHash: Hex; weight: bigint }[];
-  proofs: readonly Hex[];
-  indexes: readonly bigint[];
-}
-
-/** Account management requires an owner-authenticated host wallet adapter. Writes return transaction hashes. */
+/** Every action takes the context of the kit or invitation which authorized it. */
 export interface RecoveryBackend {
-  readonly deployment: RecoveryDeployment;
-  readonly capabilities: {
-    readonly supportsOffchainSignature: boolean;
-    readonly supportsEns: boolean;
-  };
-  readState(account: Address): Promise<RecoveryState>;
-  readOwner(account: Address): Promise<Address>;
-  /** Return the mined hash, including a fee-only replacement. Reject reverts and cancellations. */
-  waitForSuccess(hash: Hash): Promise<Hash>;
-  setup(context: RecoveryContext, publicHash: Hex, setupDelay: bigint): Promise<Hash>;
-  activate(context: RecoveryContext): Promise<Hash>;
-  cancelSetup(context: RecoveryContext): Promise<Hash>;
-  resolveEns(name: string): Promise<{ node: Hex; address: Address | null }>;
-  resolveEnsNode(node: Hex): Promise<Address | null>;
-  signingPayload(request: ApprovalCall, guardian: ApprovalIdentity): Promise<SigningPayload>;
-  isApproved(request: ApprovalCall, guardian: ApprovalIdentity): Promise<boolean>;
-  /** A recorded ENS approval remains valid if the resolver changes after approval. */
-  isApprovedForLeaf(request: ApprovalCall, guardianLeafHash: Hex): Promise<boolean>;
-  approve(request: ApprovalCall, guardian: ApprovalIdentity): Promise<Hash>;
-  approvePreSigned(request: ApprovalCall, response: SignedApproval): Promise<Hash>;
-  /** Simulate admission of the exact response using the deployment's signature and ENS rules. */
-  verifyPreSigned(request: ApprovalCall, response: SignedApproval): Promise<void>;
-  execute(context: RecoveryContext, execution: RecoveryExecution): Promise<Hash>;
+  readonly deployment: RecoveryDeployment
+  readonly canAdvanceLocalTime: boolean
+  readState(account: Address): Promise<RecoveryState>
+  readOwner(account: Address): Promise<Address>
+  lookupQueuedRequest(context: Context, digest: Hex): Promise<Recovery | null>
+  /** Authenticate deployed code and verifier bindings against the digest in the separate enrollment receipt. */
+  verifyDeployment(context: Context, trustedManifestDigest: Hex): Promise<void>
+  waitForSuccess(hash: Hash): Promise<Hash>
+  install(context: Context, policy: Policy): Promise<Hash>
+  replacePolicy(context: Context, policy: Policy): Promise<Hash>
+  uninstall(context: Context): Promise<Hash>
+  activatePolicy(context: Context, proposal: PendingPolicy): Promise<Hash>
+  cancelPolicyChange(context: Context, proposal: PendingPolicy): Promise<Hash>
+  invalidateApprovals(context: Context): Promise<Hash>
+  veto(context: Context, digest: Hex): Promise<Hash>
+  expire(context: Context, digest: Hex): Promise<Hash>
+  resolveEns(name: string): Promise<{ node: Hex; address: Address | null }>
+  /** The selected wallet signs the public EIP-712 request with its native signing flow. */
+  signApproval(context: Context, request: Recovery): Promise<Hex>
+  verifyApproval(context: Context, request: Recovery, approval: Approval): Promise<void>
+  confirmNewOwner(context: Context, request: Recovery): Promise<void>
+  schedule(context: Context, request: Recovery, approvals: readonly Approval[], tag: Hex, proof: Hex): Promise<Hash>
+  finalize(context: Context, request: Recovery): Promise<Hash>
+  advanceLocalTime(context: Context, seconds: number): Promise<void>
 }

@@ -1,259 +1,293 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { bytesToHex, getAddress, hexToBytes, isAddressEqual, type Address, type Hex } from 'viem'
-import { TransactionNotAppliedError, type RecoveryBackend } from '../../backends/types'
-import { derivePrivateHash } from '../../core/kdf'
-import { decryptKit, importKitFile, type RecoveryKit } from '../../core/kit'
-import { executeHash, partialReveal } from '../../core/encoding'
-import {
-  decodeResponseFragment, matchApprovalResponse, pastedFragment,
-  type ApprovalRequest, type ApprovalResponse,
-} from '../../core/payloads'
-import { checkActive, guardianId, invite, mapBatches, proofFor, RecoveryNotice, requestFor, responseIndex, revealFromInvitation, unlockContext, type OpenKit } from './recovery'
-import type { CollectionRow } from './CollectApprovals'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isAddressEqual, type Address, type Hex } from 'viem'
+import type { RecoveryBackend, RecoveryState } from '../../backends/types'
+import { TransactionNotAppliedError } from '../../backends/types'
+import { buildWitness, recoveryDigest, sortedApprovals, type Approval, type Context, type Recovery } from '../../core/smr/model'
+import { createSuccessorKit, parseKit, parseLocator, restoreKit, serializeKit, serializeLocator } from '../../core/smr/kit'
+import { decodeResponseFragment, matchApprovalResponse } from '../../core/smr/payloads'
+import { LocalProofError, proveRecovery } from '../../core/smr/prover'
+import { checkActive, checkAvailable, finishFragment, makeBook, RecoveryNotice, rotated, trustedContext,
+  type OpenProtection, type RequestBook } from './recovery'
 
-type Signed = Extract<ApprovalResponse, { method: 'signature' }>
-type Book = { open: OpenKit; request: ApprovalRequest; ids: Hex[]; invitations: string[]; destination: Address }
+interface Prepared {
+  request: Recovery
+  kitText: string
+  locatorText: string
+  epoch: bigint
+  label: string
+  message: string
+}
+
+interface Scheduled {
+  context: Context
+  request: Recovery
+  digest: Hex
+}
 
 export function useRecovery(backend: RecoveryBackend | null, active = true) {
-  const [unlocked, setUnlocked] = useState<OpenKit | null>(null)
-  const [olderKit, setOlderKit] = useState<RecoveryKit | null>(null)
-  const [book, setBook] = useState<Book | null>(null)
-  const [signed, setSigned] = useState<Record<number, Signed>>({})
-  const [recorded, setRecorded] = useState<boolean[]>([])
-  const [excluded, setExcluded] = useState<Record<number, boolean>>({})
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [pollError, setPollError] = useState<string | null>(null)
-  const [replyNotice, setReplyNotice] = useState<string | null>(null)
-  const [success, setSuccess] = useState<{ account: Address; destination: Address } | null>(null)
-  const secret = useRef<Uint8Array | null>(null)
-  const generation = useRef(0)
-  const pendingTx = useRef(new Map<string, Hex>())
-  const lock = useRef(false)
-  const polling = useRef(false)
-  const visible = useRef(active)
-  useEffect(() => { visible.current = active }, [active])
-  const currentBackend = useRef(backend)
-  useEffect(() => { currentBackend.current = backend }, [backend])
-
-  const clearReplies = useCallback(() => {
-    generation.current++
+  const [open, setOpen] = useState<OpenProtection | null>(null)
+  const [prepared, setPrepared] = useState<Prepared | null>(null)
+  const [book, setBook] = useState<RequestBook | null>(null)
+  const [replies, setReplies] = useState<Record<number, Approval>>({})
+  const [excluded, setExcluded] = useState<Set<number>>(new Set())
+  const [scheduled, setScheduled] = useState<Scheduled | null>(null)
+  const [state, setState] = useState<RecoveryState | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [pollError, setPollError] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  const pending = useRef<Hex | null>(null)
+  const revision = useRef(0)
+  const clearPrivate = useCallback(() => {
+    setOpen(null)
+    setPrepared(null)
     setBook(null)
-    setSigned({})
-    setRecorded([])
-    setExcluded({})
-    setError(null)
-    setPollError(null)
-    setReplyNotice(null)
-    pendingTx.current.clear()
+    setReplies({})
+    setExcluded(new Set())
   }, [])
   const reset = useCallback(() => {
-    clearReplies()
-    secret.current?.fill(0)
-    secret.current = null
-    lock.current = false
-    setBusy(null)
-    setUnlocked(null)
-    setOlderKit(null)
-    setSuccess(null)
-  }, [clearReplies])
-  const deploymentKey = backend && backend.deployment.chainId + '/' + backend.deployment.recoveryContract.toLowerCase()
-  useEffect(() => {
-    reset()
-    function forget() {
-      generation.current += 1
-      secret.current?.fill(0)
-      secret.current = null
-    }
-    return forget
-  }, [deploymentKey, reset])
+    controller.current?.abort()
+    controller.current = null
+    pending.current = null
+    clearPrivate()
+    setScheduled(null)
+    setState(null)
+    setBusy('')
+    setError('')
+    setPollError('')
+    setConfirming(false)
+  }, [clearPrivate])
 
-  async function run(label: string, fallback: string, action: (backend: RecoveryBackend, current: () => boolean) => Promise<void>) {
-    if (!backend || lock.current) return false
-    const gen = generation.current
-    const current = () => gen === generation.current
-    lock.current = true
+  const identity = backend && [backend.deployment.chainId, backend.deployment.module, backend.deployment.account, backend.deployment.manifestDigest].join('/')
+  useEffect(() => { reset(); return () => controller.current?.abort() }, [identity, reset])
+  useEffect(() => {
+    return () => {
+      controller.current?.abort()
+      controller.current = null
+      setBusy('')
+    }
+  }, [backend, active])
+
+  async function run(label: string, failure: string, work: (b: RecoveryBackend, signal: AbortSignal) => Promise<void>) {
+    if (!active || !backend || controller.current) return false
+    const job = new AbortController()
+    controller.current = job
+    revision.current++
+    setError('')
     setBusy(label)
-    setError(null)
-    setReplyNotice(null)
     try {
-      await action(backend, current)
-      return current()
+      await work(backend, job.signal)
+      return !job.signal.aborted
     } catch (e) {
-      if (current()) setError(e instanceof RecoveryNotice ? e.message : fallback)
+      if (!job.signal.aborted) setError(e instanceof RecoveryNotice || e instanceof LocalProofError ? e.message : failure)
       return false
     } finally {
-      if (current()) { lock.current = false; setBusy(null) }
+      if (controller.current === job) {
+        controller.current = null
+        setBusy('')
+      }
     }
   }
 
-  const rows = useMemo((): CollectionRow[] => book ? book.open.kit.guardians.map((guardian, i) => ({
-    guardian, invitation: book.invitations[i],
-    status: recorded[i] ? 'onchain' : signed[i] ? 'signature' : 'waiting',
-    selected: Boolean((recorded[i] || signed[i]) && !excluded[i]),
-  })) : [], [book, signed, recorded, excluded])
-
-  const refresh = useCallback(async () => {
-    if (!backend || !book || polling.current || lock.current) return
-    const gen = generation.current
-    const current = () => gen === generation.current && currentBackend.current === backend
-    polling.current = true
-    try {
-      const flags = await mapBatches(book.ids, id => backend.isApprovedForLeaf(book.request, id), current)
-      if (current() && !lock.current) { setRecorded(flags); setPollError(null) }
-    } catch {
-      if (current()) setPollError('Approvals could not be refreshed. Check your connection and choose Refresh approvals.')
-    } finally { polling.current = false }
-  }, [backend, book])
-  useEffect(() => {
-    if (!active || !book) return
-    void refresh()
-    const timer = window.setInterval(() => void refresh(), 5000)
-    return () => window.clearInterval(timer)
-  }, [active, book, refresh])
-
-  function unlock(input: string | Blob, password: string) {
-    return run('Unlocking your kit…', 'The kit could not be opened. Check your password, encrypted kit and network connection.', async (b, current) => {
-      const kit = typeof input === 'string' ? await decryptKit(input, password) : await importKitFile(input, password)
-      const open = kit.partialReveal && unlockContext(kit, kit.partialReveal)
-      if (open) await checkActive(b, open)
-      if (!current()) return
-      const key = hexToBytes(await derivePrivateHash(password, kit.kdf))
-      if (!current()) { key.fill(0); return }
-      secret.current?.fill(0)
-      secret.current = key
-      if (open) setUnlocked(open)
-      else setOlderKit(kit)
+  function unlock(input: string | Uint8Array, receipt: string, password: string) {
+    return run('Opening your encrypted kit…', 'We couldn’t open this kit. Check its password, receipt and network, then try again.', async (b, signal) => {
+      const locator = parseLocator(receipt)
+      const ctx = trustedContext(b, locator)
+      const bundle = typeof input === 'string' ? parseKit(input) : {locator, envelope: input}
+      if (serializeLocator(bundle.locator) !== serializeLocator(locator)) throw new RecoveryNotice('This receipt belongs to a different kit. Choose the receipt you saved with this backup.')
+      await b.verifyDeployment(ctx, locator.manifestDigest)
+      const latest = await b.readState(ctx.account)
+      checkActive(latest, locator)
+      if (latest.queued) throw new RecoveryNotice('A recovery is already waiting. Open protection status to see its deadline or finish it.')
+      signal.throwIfAborted()
+      const restored = await restoreKit(password, locator, bundle.envelope, latest.active!, {...ctx, epoch: latest.epoch, manifestDigest: b.deployment.manifestDigest})
+      signal.throwIfAborted()
+      setOpen({locator, restored})
+      setState(latest)
     })
   }
 
-  function restoreInvitation(input: string) {
-    return run('Checking the earlier invitation…', 'Your active protection could not be checked. Check your network connection and try again.', async (b, current) => {
-      if (!olderKit) throw new RecoveryNotice('Open your older recovery kit first, then paste an invitation sent for that kit.')
-      const open = unlockContext(olderKit, revealFromInvitation(olderKit, input))
-      await checkActive(b, open)
-      if (current()) {
-        setUnlocked(open)
-        setOlderKit(null)
+  function prepare(newOwner: Address | null, password: string, label: string, message: string) {
+    return run('Preparing and checking your next recovery kit…', 'We couldn’t prepare the next kit. Connect the wallet you want to receive the account and approve its ownership check.', async (b, signal) => {
+      if (!open || !newOwner) throw new RecoveryNotice('Connect the new wallet, then open your current kit.')
+      const ctx = trustedContext(b, open.locator)
+      const latest = await b.readState(ctx.account)
+      checkAvailable(latest, open)
+      if (isAddressEqual(ctx.account, newOwner) || isAddressEqual(ctx.module, newOwner)) {
+        throw new RecoveryNotice('Choose a wallet you control as the new owner. The recovery module and the protected account cannot take ownership.')
       }
+      if (isAddressEqual(latest.owner, newOwner)) throw new RecoveryNotice('This wallet already controls the account. Connect the new wallet you want to use.')
+      if (latest.epoch === (1n << 64n) - 1n) throw new RecoveryNotice('This protection has reached its last epoch. Review the account’s other recovery options.')
+      const epoch = latest.epoch + 1n
+      const next = await createSuccessorKit(password, {...ctx, epoch, manifestDigest: open.locator.manifestDigest}, open.restored)
+      signal.throwIfAborted()
+      // Deadline follows the chain clock. It limits admission; finalization uses a separate window.
+      const request: Recovery = {account: ctx.account, epoch: latest.epoch, nonce: latest.nonce, newOwner,
+        nextCommitment: next.policy.commitment, nextSalt: next.policy.salt, validUntil: Math.min(2 ** 48 - 1, latest.blockTimestamp + 7 * 86400)}
+      await b.confirmNewOwner(ctx, request)
+      signal.throwIfAborted()
+      setPrepared({request, epoch, kitText: serializeKit(next), locatorText: serializeLocator(next.locator), label, message})
     })
   }
 
-  function start(destination: string, label?: string, message?: string) {
-    return run('Preparing invitations…', 'Invitations could not be prepared. Check the wallet address and your connection, then try again.', async (b, current) => {
-      if (!unlocked) throw new RecoveryNotice('Unlock your recovery kit before choosing a new owner.')
-      const request = requestFor(unlocked, destination, label, message)
-      await checkActive(b, unlocked)
-      if (isAddressEqual(await b.readOwner(unlocked.kit.account), getAddress(destination))) {
-        throw new RecoveryNotice('This wallet already controls the account. Choose the new wallet that should take over.')
-      }
-      const invitations = await mapBatches(unlocked.kit.guardians, g => invite(b, request, g), current)
-      if (current()) setBook({ open: unlocked, request, invitations, ids: unlocked.kit.guardians.map(guardianId), destination: getAddress(destination) })
+  function invite() {
+    return run('Checking your protection…', 'We couldn’t create invitations. Check the network and reopen your kit if protection changed.', async (b, signal) => {
+      if (!open || !prepared) throw new Error('Missing backup')
+      const latest = await b.readState(open.locator.account)
+      checkAvailable(latest, open, prepared.request)
+      signal.throwIfAborted()
+      setBook(makeBook(open, prepared.request, prepared.label, prepared.message))
+      setPrepared(null)
+      setState(latest)
     })
   }
 
   function collect(text: string) {
-    return run('Checking this response…', 'This reply could not be verified. Ask your friend to approve the current invitation and copy their response again.', async (b, current) => {
-      if (!book) throw new Error('Request closed')
-      const res = decodeResponseFragment(pastedFragment(text, 'response'), book.request.chainId)
-      matchApprovalResponse(book.request, res)
-      const i = responseIndex(book.open.kit, res)
-      if (i < 0) throw new RecoveryNotice('This reply does not match a friend in your kit. Ask them to use their listed wallet or ENS name.')
-      const guardian = book.open.kit.guardians[i]
-      const name = guardian.label || (guardian.kind === 'ens' && guardian.ensName) || `Friend ${i + 1}`
-      if (res.method === 'signature') {
-        await b.verifyPreSigned(book.request, res)
-        if (current()) setSigned(prev => ({ ...prev, [i]: res }))
-      } else {
-        if (!await b.isApprovedForLeaf(book.request, book.ids[i])) throw new RecoveryNotice('This approval is not confirmed yet. Wait for the transaction, then refresh approvals.')
-        if (current()) setRecorded(prev => Object.assign([...prev], { [i]: true }))
-      }
-      if (current()) setReplyNotice(`Approval received from ${name}.`)
+    return run('Checking your friend’s reply…', 'This reply could not be verified. Ask your friend to sign their current invitation and send the reply again.', async (b, signal) => {
+      if (!book || !open) throw new Error('Missing request')
+      const decoded = decodeResponseFragment(text, book.context.chainId)
+      const index = book.invitations.findIndex(i => i.kind === decoded.kind && isAddressEqual(i.signer, decoded.signer))
+      if (index < 0) throw new RecoveryNotice('This reply is from a different wallet. Ask your friend to use the wallet named in their invitation.')
+      matchApprovalResponse(book.invitations[index], decoded)
+      const approval = {kind: decoded.kind, signature: decoded.signature, signer: decoded.signer}
+      checkAvailable(await b.readState(book.context.account), open, book.request)
+      await b.verifyApproval(book.context, book.request, approval)
+      signal.throwIfAborted()
+      setReplies(old => ({...old, [index]: approval}))
     })
   }
 
-  // Keep only transaction hashes across ambiguous receipt failures. Retrying waits for that
-  // transaction before another wallet prompt. A confirmed revert releases it for a new send.
-  async function transact(b: RecoveryBackend, key: string, current: () => boolean, send?: () => Promise<Hex>) {
-    if (!current() || b !== currentBackend.current) throw new RecoveryNotice('The wallet connection changed. Check the connected wallet and try again.')
-    const ledger = pendingTx.current
-    const knownHash = ledger.get(key)
-    if (!knownHash && !visible.current) throw new RecoveryNotice('Return to this recovery page and confirm the next wallet action.')
-    const hash = knownHash ?? await send?.()
-    if (!hash) throw new RecoveryNotice('No submitted transaction was found. Refresh approvals and try again.')
-    if (!current()) throw new Error('Request closed')
-    ledger.set(key, hash)
-    try {
-      await b.waitForSuccess(hash)
-      if (key !== 'execute') ledger.delete(key)
-    } catch (e) {
-      if (e instanceof TransactionNotAppliedError) {
-        ledger.delete(key)
-        throw new RecoveryNotice('The transaction did not complete. Check the selected approvals and try again.')
-      }
-      throw new RecoveryNotice('The transaction was sent but confirmation is unavailable. Check your network and select Recover now to resume.')
-    }
+  function select(index: number, included: boolean) {
+    if (controller.current || pending.current) return
+    setExcluded(old => {
+      const next = new Set(old)
+      if (included) next.delete(index)
+      else next.add(index)
+      return next
+    })
   }
 
-  function execute() {
-    return run('Confirming your recovery…', 'Recovery did not complete. Check the connected wallet and your approvals, then try again.', async (b, current) => {
-      if (!book || !secret.current) throw new RecoveryNotice('Unlock your kit again before recovering.')
-      const { open, request, ids, destination } = book
-      const { kit } = open
-      if (!pendingTx.current.has('execute')) {
-        await checkActive(b, open)
-        const selected = rows.map(row => row.selected)
-        const proof = proofFor(kit, selected)
-        if (!current() || !secret.current) throw new Error('Request closed')
-        for (let i = 0; i < selected.length; ++i) {
-          if (!selected[i]) continue
-          if (await b.isApprovedForLeaf(request, ids[i])) continue
-          const response = signed[i]
-          if (!response) throw new RecoveryNotice('A selected approval is missing. Refresh approvals and ask that friend to confirm.')
-          setBusy('Confirming a friend’s approval…')
-          await transact(b, String(i), current, () => b.approvePreSigned(request, response))
-          if (current()) setRecorded(prev => Object.assign([...prev], { [i]: true }))
-        }
-        await checkActive(b, open)
-        if (!current()) throw new Error('Request closed')
-        setBusy('Confirming the account recovery…')
-        await transact(b, 'execute', current, () => {
-          if (!secret.current) throw new RecoveryNotice('Open your kit and confirm the selected approvals again.')
-          const opening = executeHash(bytesToHex(secret.current), kit.recoveryContract, BigInt(kit.setupNonce))
-          if (partialReveal(opening) !== request.partialReveal) {
-            throw new RecoveryNotice('The kit cannot open this request. Import the correct kit and try again.')
+  function schedule() {
+    return run('Preparing your recovery proof…', 'Scheduling could not finish. Check the network and deadline. If a wallet stopped accepting its signature, choose another approved friend and retry.', async (b, signal) => {
+      if (!book || !open) throw new Error('Missing request')
+      const {context, request} = book
+      const digest = recoveryDigest(context.chainId, context.module, request)
+      const earlier = pending.current
+      if (!earlier) {
+        checkAvailable(await b.readState(context.account), open, request)
+        await b.verifyDeployment(context, open.locator.manifestDigest)
+        const chosen = sortedApprovals(Object.entries(replies).filter(([i]) => !excluded.has(Number(i))).map(([, approval]) => approval))
+        await Promise.all(chosen.map(approval => b.verifyApproval(context, request, approval)))
+        signal.throwIfAborted()
+        const {witness, tag} = buildWitness(open.restored.scope, open.restored.key, open.restored.guardians, open.restored.threshold, digest, chosen)
+        let proof: Hex
+        try {
+          proof = await proveRecovery(witness, open.locator.manifestDigest, s => { if (!signal.aborted) setBusy(s) }, signal, context.chainId)
+        } finally {
+          witness.key.fill(0)
+          witness.root.fill(0)
+          witness.threshold = witness.count = 0
+          for (const row of witness.rows) {
+            row.slot = row.weight = row.kind = 0
+            row.address.fill(0)
+            row.blind.fill(0)
+            for (const sibling of row.siblings) sibling.fill(0)
           }
-          const context = { account: kit.account, chainId: kit.chainId, recoveryContract: kit.recoveryContract }
-          return b.execute(context, { executeHash: opening, calldata: request.calldata, merkleRoot: kit.merkleRoot, ...proof })
-        })
-      } else {
-        await transact(b, 'execute', current)
+        }
+        signal.throwIfAborted()
+        checkAvailable(await b.readState(context.account), open, request)
+        signal.throwIfAborted()
+        setBusy('Confirm scheduling in your wallet…')
+        const hash = await b.schedule(context, request, chosen, tag, proof)
+        // A public finishing link survives reloads with no password, openings or signatures.
+        if (!signal.aborted) {
+          history.replaceState(history.state, '', '/owner/recover' + finishFragment(context, request))
+          pending.current = hash
+          setConfirming(true)
+        }
+        signal.throwIfAborted()
       }
-      if (!isAddressEqual(await b.readOwner(kit.account), destination)) {
-        throw new RecoveryNotice('The transaction was confirmed, but the owner could not be verified. Check your account status.')
+      setBusy('Waiting for scheduling confirmation…')
+      try { await b.waitForSuccess(earlier ?? pending.current!) }
+      catch (err) {
+        if (err instanceof TransactionNotAppliedError && !signal.aborted) { pending.current = null; setConfirming(false) }
+        throw err
       }
-      if (current()) {
-        secret.current?.fill(0)
-        secret.current = null
-        setSuccess({ destination, account: kit.account })
-        setBook(null)
-        setUnlocked(null)
-        setSigned({})
-        setRecorded([])
-        setExcluded({})
-        setPollError(null)
-        pendingTx.current.clear()
+      const latest = await b.readState(context.account)
+      signal.throwIfAborted()
+      if (latest.queued?.digest !== digest && !rotated(latest, request)) {
+        pending.current = null
+        setConfirming(false)
+        throw new RecoveryNotice('This request is no longer queued. Check protection status before collecting fresh approvals.')
       }
+      setScheduled({context, request, digest})
+      setState(latest)
+      pending.current = null
+      setConfirming(false)
+      clearPrivate()
     })
   }
 
-  function editDestination() {
-    if (!lock.current && !pendingTx.current.size) clearReplies()
-    else setError('Finish confirming the previous transaction before changing the destination.')
+  const watchAccount = scheduled?.context.account ?? open?.locator.account
+  useEffect(() => {
+    if (!active || !backend || !watchAccount) return
+    let alive = true
+    let polling = false
+    async function refresh() {
+      if (polling || controller.current) return
+      polling = true
+      const ticket = revision.current
+      try {
+        const next = await backend!.readState(watchAccount!)
+        if (alive && ticket === revision.current && !controller.current) { setState(next); setPollError('') }
+      } catch { if (alive && ticket === revision.current) setPollError('We couldn’t refresh the network time. Check your connection before continuing.') }
+      finally { polling = false }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 3000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [active, backend, watchAccount])
+
+  function advance() {
+    return run('Advancing the local demo clock…', 'The clock didn’t advance. Check that your wallet is on the local demo and try again.', async (b, signal) => {
+      if (!scheduled || !b.canAdvanceLocalTime) throw new Error('Local only')
+      const {context, digest} = scheduled
+      const latest = await b.readState(context.account)
+      if (latest.queued?.digest !== digest) throw new Error('Different recovery')
+      const seconds = latest.queued.executeAfter - latest.blockTimestamp
+      if (seconds > 0) await b.advanceLocalTime(context, seconds)
+      const next = await b.readState(context.account)
+      signal.throwIfAborted()
+      setState(next)
+    })
   }
-  function select(index: number, selected: boolean) {
-    if (!lock.current) setExcluded(prev => ({ ...prev, [index]: !selected }))
+
+  function complete(expire = false) {
+    return run(expire ? 'Clearing the expired request…' : 'Finalizing your recovery…', 'The transaction could not be confirmed. Check the network and the request’s time window, then retry.', async (b, signal) => {
+      if (!scheduled) throw new Error('No queued request')
+      const {context, request, digest} = scheduled
+      const latest = await b.readState(context.account)
+      if (latest.queued?.digest !== digest) {
+        setState(latest)
+        if (rotated(latest, request)) return
+        throw new RecoveryNotice('This request is no longer queued. Check the current protection before starting again.')
+      }
+      const {executeAfter, executeUntil} = latest.queued
+      if (expire ? latest.blockTimestamp <= executeUntil : latest.blockTimestamp < executeAfter || latest.blockTimestamp > executeUntil) {
+        setState(latest)
+        throw new RecoveryNotice('The network time is outside the window for this action. Check the displayed dates and retry when available.')
+      }
+      signal.throwIfAborted()
+      const hash = expire ? await b.expire(context, digest) : await b.finalize(context, request)
+      await b.waitForSuccess(hash)
+      const next = await b.readState(context.account)
+      signal.throwIfAborted()
+      setState(next)
+      if (!expire && !rotated(next, request)) throw new RecoveryNotice('The account readback did not confirm the new owner and policy. Check protection status before using the wallet.')
+    })
   }
-  return { needsInvitation: Boolean(olderKit), restoreInvitation, replyNotice, awaitingExecution: pendingTx.current.has('execute'), unlocked, request: book?.request ?? null, recoveredAccount: success?.account, newOwner: success?.destination ?? book?.destination ?? null, rows, busy,
-    error: error ?? pollError, finished: Boolean(success), unlock, start, collect, select, refresh, execute, reset, editDestination }
+
+  return {open, prepared, book, scheduled, replies, excluded, state, busy, confirming, error: error || pollError,
+    unlock, prepare, invite, collect, select, schedule, advance, complete, reset}
 }

@@ -1,63 +1,38 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Address, Hex } from 'viem'
-import { TransactionNotAppliedError, type RecoveryBackend, type RecoveryContext, type RecoveryState } from '../../backends/types'
-import { executeHash, leafHash, partialReveal, publicHash, treeLeaf } from '../../core/encoding'
-import { derivePrivateHash, newKdf } from '../../core/kdf'
-import { encryptKit, type RecoveryKit } from '../../core/kit'
-import { merkleRoot } from '../../core/merkle'
-import { nonzeroAddress } from '../../core/validation'
+import type { Address, Hash } from 'viem'
+import { TransactionNotAppliedError, type RecoveryBackend, type RecoveryState } from '../../backends/types'
+import { createKit, type CreatedKit, type KitContext } from '../../core/smr/kit'
 import type { SetupFriend } from './FriendsEditor'
+import { summarizeWeights } from './weights'
 
-type Session = {
+interface Session {
   backend: RecoveryBackend | null
   account: Address | null
   walletAddress: Address | null
   canWrite: boolean
 }
 
-interface PreparedSetup {
-  context: RecoveryContext
-  publicHash: Hex
-  setupNonce: bigint
-  encrypted: string
-  delay: bigint
+function policyUnchanged(before: RecoveryState, after: RecoveryState) {
+  return before.installed === after.installed && before.epoch === after.epoch &&
+    before.active?.commitment === after.active?.commitment &&
+    before.pendingPolicy?.candidate.commitment === after.pendingPolicy?.candidate.commitment &&
+    before.pendingPolicy?.activateAfter === after.pendingPolicy?.activateAfter
 }
 
-async function prepareSetup(
-  context: RecoveryContext, friends: readonly SetupFriend[], nonce: bigint, delay: bigint, password: string,
-): Promise<PreparedSetup> {
-  const guardians = friends.map(friend => friend.guardian)
-  const leaves = guardians.map(friend =>
-    treeLeaf(leafHash(friend.kind === 'address' ? friend.address : friend.ensNode), BigInt(friend.weight)))
-  const kit: RecoveryKit = {
-    v: 1, ...context, guardians, merkleRoot: merkleRoot(leaves), kdf: newKdf(),
-    createdAt: new Date().toISOString(), setupNonce: nonce.toString(),
-  }
-  const privateHash = await derivePrivateHash(password, kit.kdf)
-  const reveal = partialReveal(executeHash(privateHash, context.recoveryContract, nonce))
-  kit.partialReveal = reveal
-  return {
-    context, publicHash: publicHash(reveal, kit.merkleRoot), setupNonce: nonce,
-    encrypted: await encryptKit(kit, password), delay,
-  }
-}
-
-function sameProtection(a: RecoveryState, b: RecoveryState) {
-  return a.nonce === b.nonce && a.active?.publicHash === b.active?.publicHash && a.pending?.publicHash === b.pending?.publicHash
-}
+// These errors carry guidance that can be displayed without exposing wallet or kit data.
+class SetupChanged extends Error {}
 
 export function useOwnerSetup(session: Session) {
   const [step, setStep] = useState(0)
-  const [account, setAccount] = useState<Address | null>(null)
   const [state, setState] = useState<RecoveryState | null>(null)
+  const [context, setContext] = useState<KitContext | null>(null)
   const [friends, setFriends] = useState<SetupFriend[]>([])
-  const [delay, setDelay] = useState(86400n)
-  const [message, setMessage] = useState('')
+  const [threshold, setThreshold] = useState(2)
   const [activity, setActivity] = useState('')
-  const [prepared, setPrepared] = useState<PreparedSetup | null>(null)
-  const [confirmed, setConfirmed] = useState(false)
-  const [pendingChange, setPendingChange] = useState(false)
-  const [transaction, setTransaction] = useState<Hex | null>(null)
+  const [message, setMessage] = useState('')
+  const [kit, setKit] = useState<CreatedKit | null>(null)
+  const [transaction, setTransaction] = useState<Hash | null>(null)
+  const [finished, setFinished] = useState(false)
   const password = useRef('')
   const working = useRef(false)
   const live = useRef<Session | null>(session)
@@ -67,25 +42,35 @@ export function useOwnerSetup(session: Session) {
   }, [session])
   useEffect(() => () => { password.current = '' }, [])
 
-  function currentWriter() {
-    const current = live.current
-    return current?.canWrite && current.walletAddress && current.backend ? current : null
+  function currentOwner() {
+    const writer = session
+    if (!writer.canWrite || !writer.backend || !writer.walletAddress || !writer.account) {
+      throw new Error('Connect the owner wallet on the configured network, then retry.')
+    }
+    return {
+      backend: writer.backend, account: writer.account,
+      check: (value: RecoveryState) => {
+        const current = live.current
+        if (!current?.canWrite || current.backend !== writer.backend || current.account !== writer.account ||
+            current.walletAddress !== writer.walletAddress || value.owner.toLowerCase() !== writer.walletAddress?.toLowerCase()) {
+          throw new Error('Connect the wallet that controls this smart account and try again.')
+        }
+      },
+    }
   }
 
-  function sameWriter(writer: Session) {
-    const now = currentWriter()
-    return now !== null && now.backend === writer.backend && now.walletAddress === writer.walletAddress
+  function checkContext(backend: RecoveryBackend, account: Address) {
+    if (!context || context.module !== backend.deployment.module || context.chainId !== backend.deployment.chainId ||
+        context.manifestDigest !== backend.deployment.manifestDigest || context.account !== account) {
+      throw new SetupChanged('The deployment changed. Return to the first step and choose the account again.')
+    }
+    return context
   }
 
-  async function chooseAccount(input: string, secret: string, confirmation: string) {
+  async function chooseAccount(secret: string, confirmation: string) {
     if (working.current) return
     setMessage('')
-    const writer = currentWriter()
-    if (!writer?.backend) {
-      setMessage('Connect the owner wallet on the recovery network to continue.')
-      return
-    }
-    if (Array.from(secret.normalize('NFC')).length < 12 || /[\uD800-\uDFFF]/u.test(secret)) {
+    if ([...secret.normalize('NFC')].length < 12 || /[\uD800-\uDFFF]/u.test(secret)) {
       setMessage('Choose a password with at least 12 characters. Try several words you can remember.')
       return
     }
@@ -93,147 +78,109 @@ export function useOwnerSetup(session: Session) {
       setMessage('Your passwords do not match. Enter the same password in both fields.')
       return
     }
-    let selected: Address
-    try {
-      selected = nonzeroAddress(input.trim(), 'account')
-    } catch {
-      setMessage('Enter the smart account’s complete wallet address, then try again.')
-      return
-    }
     working.current = true
-    setActivity('Checking your account…')
+    setActivity('Checking your account and its recovery module…')
     try {
-      const [owner, accountState] = await Promise.all([writer.backend.readOwner(selected), writer.backend.readState(selected)])
-      if (!sameWriter(writer) || owner.toLowerCase() !== writer.walletAddress?.toLowerCase()) {
-        setMessage('Connect the wallet that controls this smart account, then try again.')
-        return
-      }
-      setAccount(selected)
-      setState(accountState)
+      const { backend, account, check } = currentOwner()
+      const { chainId, module, manifestDigest } = backend.deployment
+      await backend.verifyDeployment({ chainId, module, account }, manifestDigest)
+      const before = await backend.readState(account)
+      check(before)
+      setContext({ chainId, account, module, manifestDigest, epoch: before.epoch + 1n })
+      setState(before)
       password.current = secret
       setStep(1)
     } catch {
-      setMessage('This smart account could not be read. Check the address and network, then try again.')
-    } finally {
-      working.current = false
-      setActivity('')
-    }
-  }
-
-  function editPassword() {
-    password.current = ''
-    setMessage('')
-    setStep(0)
-  }
-
-  function startOver() {
-    setPrepared(null)
-    setTransaction(null)
-    setConfirmed(false)
-    editPassword()
-  }
-
-  async function submit() {
-    if (working.current) return
-    setMessage('')
-    const writer = currentWriter()
-    if (!writer?.backend || !account) {
-      setMessage('Connect the owner wallet on the recovery network, then try again.')
-      return
-    }
-    const backend = writer.backend
-    const context = { ...backend.deployment, account }
-    let setup = prepared
-    let submitted = transaction
-    working.current = true
-    try {
-      setActivity('Checking your protection…')
-      const [before, currentOwner] = await Promise.all([backend.readState(account), backend.readOwner(account)])
-      if (!sameWriter(writer) || currentOwner.toLowerCase() !== writer.walletAddress?.toLowerCase()) {
-        setMessage('Connect the wallet that controls this smart account, then try again.')
-        return
-      }
-      if (!setup && state && !sameProtection(state, before)) {
-        setState(before)
-        setMessage('The account’s protection has changed since you started. Review the updated setup before confirming.')
-        return
-      }
-      if (!setup) {
-        if (!password.current) {
-          editPassword()
-          setMessage('Enter your password again to secure the kit.')
-          return
-        }
-        setActivity('Securing your password… this takes a few seconds.')
-        const calculation = prepareSetup(context, friends, before.nonce, delay, password.current)
-        password.current = ''
-        setup = await calculation
-        if (!live.current) return
-        setPrepared(setup)
-      }
-      if (!sameWriter(writer) || setup.context.chainId !== context.chainId ||
-          setup.context.recoveryContract !== context.recoveryContract) {
-        setMessage('The wallet or network changed. Reconnect the owner wallet on the original network and retry.')
-        return
-      }
-      if (before.nonce !== setup.setupNonce) {
-        setMessage('This account has completed another recovery. Start a new setup with its current owner.')
-        return
-      }
-      const alreadyActive = before.active?.publicHash === setup.publicHash
-      const alreadyPending = before.pending?.publicHash === setup.publicHash
-      if (alreadyActive || alreadyPending) {
-        setConfirmed(true)
-        setPendingChange(alreadyPending)
-        setStep(3)
-        return
-      }
-      if (!submitted) {
-        setActivity('Confirm the setup in your wallet…')
-        const current = await backend.readState(account)
-        if (!sameWriter(writer) || current.nonce !== setup.setupNonce) {
-          setMessage('The account or wallet changed. Check your connection before continuing.')
-          return
-        }
-        if (!sameProtection(before, current)) {
-          setState(current)
-          setMessage('The account’s protection has changed. Review its new state before confirming again.')
-          return
-        }
-        submitted = await backend.setup(context, setup.publicHash, setup.delay)
-        if (!live.current) return
-        setTransaction(submitted)
-      }
-      setActivity('Waiting for your setup transaction…')
-      await backend.waitForSuccess(submitted)
-      const after = await backend.readState(account)
-      if (after.nonce !== setup.setupNonce ||
-          (after.active?.publicHash !== setup.publicHash && after.pending?.publicHash !== setup.publicHash)) {
-        setMessage('The account’s protection changed. Check its status before using this kit.')
-        return
-      }
-      setConfirmed(true)
-      setPendingChange(after.pending?.publicHash === setup.publicHash)
-      setStep(3)
-    } catch (error) {
-      if (!live.current) return
-      if (error instanceof TransactionNotAppliedError) {
-        setTransaction(null)
-        setMessage('Your setup transaction did not go through. Check the selected account, then try again.')
-      } else if (submitted) {
-        setMessage('Your setup could not be confirmed. Check the transaction in your wallet, then retry the status check.')
-      } else if (setup) {
-        setMessage('Your wallet could not complete setup. Check your account and balance, then try again.')
-      } else {
-        editPassword()
-        setMessage('The kit could not be secured. Check your connection and enter your password again.')
-      }
+      setMessage('The owner or recovery deployment could not be verified. Check the account, wallet and network, then retry.')
     } finally {
       working.current = false
       if (live.current) setActivity('')
     }
   }
 
-  return { step, setStep, account: account ?? session.account, state, friends, setFriends, delay, setDelay,
-    message, setMessage, activity, prepared, confirmed, pendingChange, transaction, chooseAccount, editPassword, submit, startOver }
+  function restart() {
+    password.current = ''
+    setKit(null)
+    setContext(null)
+    setTransaction(null)
+    setMessage('')
+    setStep(0)
+  }
+
+  async function prepare() {
+    if (working.current || !state || !summarizeWeights(friends.map(friend => friend.weight), threshold).reachable) return
+    working.current = true
+    setMessage('')
+    setActivity('Securing your password and checking your backup…')
+    try {
+      const { backend, account, check } = currentOwner()
+      const target = checkContext(backend, account)
+      const before = await backend.readState(account)
+      check(before)
+      if (!policyUnchanged(state, before)) throw new SetupChanged('Protection changed while you were editing. Enter your password again to review the current policy.')
+      const preparing = createKit(password.current, target, friends, threshold)
+      password.current = ''
+      const backup = await preparing
+      check(before)
+      setKit(backup)
+      setStep(3)
+    } catch (e) {
+      restart()
+      setMessage(e instanceof SetupChanged ? e.message : 'The backup could not be prepared. Check your network and owner wallet, then enter your password again.')
+    } finally {
+      working.current = false
+      if (live.current) setActivity('')
+    }
+  }
+
+  async function propose() {
+    if (working.current || !kit || !state) return
+    working.current = true
+    setMessage('')
+    setActivity(transaction ? 'Checking the setup transaction…' : 'Checking your account…')
+    let submitted = transaction
+    try {
+      const { backend, account, check } = currentOwner()
+      const target = checkContext(backend, account)
+      await backend.verifyDeployment(target, target.manifestDigest)
+      let current = await backend.readState(account)
+      check(current)
+      if (!submitted && current.pendingPolicy?.candidate.commitment !== kit.policy.commitment) {
+        if (!policyUnchanged(state, current)) throw new SetupChanged('This account’s policy changed. Start a new setup and back up the new kit.')
+        setActivity('Confirm the policy proposal in your wallet…')
+        submitted = current.installed ? await backend.replacePolicy(target, kit.policy) : await backend.install(target, kit.policy)
+        setTransaction(submitted)
+      }
+      if (submitted) {
+        setActivity('Waiting for the policy proposal to be confirmed…')
+        await backend.waitForSuccess(submitted)
+        current = await backend.readState(account)
+      }
+      check(current)
+      const pending = current.pendingPolicy
+      const matchesPending = pending?.candidate.commitment === kit.policy.commitment && pending.candidate.salt === kit.policy.salt &&
+        pending.targetEpoch === target.epoch
+      const matchesActive = current.active?.commitment === kit.policy.commitment && current.active.salt === kit.policy.salt &&
+        current.epoch === target.epoch
+      if (!matchesPending && !matchesActive) {
+        throw new SetupChanged('This kit does not match the current proposal. Check protection status before setting up again.')
+      }
+      setState(current)
+      setFinished(true)
+    } catch (e) {
+      if (e instanceof SetupChanged) setMessage(e.message)
+      else if (e instanceof TransactionNotAppliedError) {
+        setTransaction(null)
+        setMessage('The transaction did not go through. Reconnect the owner wallet and retry with the same backup.')
+      } else setMessage(submitted
+        ? 'The proposal could not be confirmed. Check your wallet connection and retry the status check.'
+        : 'The policy could not be proposed. Check the owner wallet, network and balance, then try again.')
+    } finally {
+      working.current = false
+      if (live.current) setActivity('')
+    }
+  }
+
+  return { step, setStep, state, friends, setFriends, threshold, setThreshold, activity, message, kit, finished,
+    transaction, prepare, propose, restart, chooseAccount }
 }

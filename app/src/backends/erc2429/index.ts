@@ -3,10 +3,10 @@ import {
   type Address, type Hex, type PublicClient, type WalletClient,
 } from 'viem';
 import { approveHash, ensNamehash, leafHash, signingHash } from '../../core/encoding';
-import { TransactionNotAppliedError } from '../types';
+import { TransactionNotAppliedError } from './types';
 import type {
   ApprovalCall, ApprovalIdentity, RecoveryBackend, RecoveryContext, RecoveryDeployment, RecoverySet, SignedApproval,
-} from '../types';
+} from './types';
 import { multisigRecoveryAbi } from './abi';
 
 // Stage 1 keys setup and cancellation by msg.sender. These owner calls must originate from the host.

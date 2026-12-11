@@ -1,10 +1,14 @@
-import { recoverAddress, zeroAddress, type EIP1193Provider, type Hex } from 'viem'
+import { zeroAddress, type EIP1193Provider } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { connectInjectedWallet, connectLocalDemoWallet, getInjectedProvider, listLocalDemoAccounts } from './index'
 
 const rpcUrl = 'http://127.0.0.1:8545'
 const owner = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
-const digest: Hex = '0xabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd'
+const consent = {
+  domain: { name: 'Secret Multisig Recovery', version: '1', chainId: 31337, verifyingContract: owner },
+  types: { Recovery: [{ name: 'epoch', type: 'uint64' }] },
+  primaryType: 'Recovery', message: { epoch: 1n },
+} as const
 
 function mockChain(readChainId: () => string) {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -60,17 +64,19 @@ describe('local demo wallets', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('signs the raw digest and checks the live chain again before each approval', async () => {
-    let chainId = '0x7a69'
-    mockChain(() => chainId)
-    const { client, signRecoveryDigest } = await connectLocalDemoWallet(rpcUrl, 31337, owner)
-    expect(client.account.address).toBe(owner)
-    if (!signRecoveryDigest) throw new Error('Expected local digest signer.')
-    const signature = await signRecoveryDigest(digest)
-    expect(await recoverAddress({ hash: digest, signature })).toBe(owner)
-    chainId = '0x1'
-    await expect(signRecoveryDigest(digest)).rejects.toThrow('chain 31337')
-    await expect(connectLocalDemoWallet(rpcUrl, 31337, owner)).rejects.toThrow('chain 31337')
+  it('asks the local Anvil wallet to sign EIP-712 consent', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const { id, method, params } = await new Request(input, init).json()
+      if (method === 'eth_chainId') return Response.json({ jsonrpc: '2.0', id, result: '0x7a69' })
+      expect(method).toBe('eth_signTypedData_v4')
+      expect(params[0].toLowerCase()).toBe(owner.toLowerCase())
+      expect(JSON.parse(params[1]).domain).toMatchObject({ name: 'Secret Multisig Recovery', chainId: 31337 })
+      return Response.json({ jsonrpc: '2.0', id, result: '0xaa' })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { client } = await connectLocalDemoWallet(rpcUrl, 31337, owner)
+    expect(await client.signTypedData(consent)).toBe('0xaa')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -78,7 +84,8 @@ describe('injected wallet', () => {
   it('discovers the provider without a prompt and requests access only on connect', async () => {
     const request = vi.fn(async ({ method }: { method: string }) => {
       if (method === 'eth_requestAccounts') return [owner]
-      if (method === 'eth_chainId') return '0x1'
+      if (method === 'eth_chainId') return '0x7a69'
+      if (method === 'eth_signTypedData_v4') return '0xaa'
       throw new Error('Unexpected method')
     })
     const provider = { request } as unknown as EIP1193Provider
@@ -87,8 +94,8 @@ describe('injected wallet', () => {
     expect(request).not.toHaveBeenCalled()
     const wallet = await connectInjectedWallet(provider)
     expect(wallet.client.account.address).toBe(owner)
-    expect(wallet.client.chain.id).toBe(1)
-    expect(wallet.signRecoveryDigest).toBeUndefined()
-    expect(request.mock.calls.map(([call]) => call.method)).toEqual(['eth_requestAccounts', 'eth_chainId'])
+    expect(wallet.client.chain.id).toBe(31337)
+    expect(await wallet.client.signTypedData(consent)).toBe('0xaa')
+    expect(request.mock.calls.map(([call]) => call.method)).toEqual(['eth_requestAccounts', 'eth_chainId', 'eth_signTypedData_v4'])
   })
 })

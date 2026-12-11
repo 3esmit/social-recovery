@@ -5,7 +5,7 @@ import {
 import { foundry } from 'viem/chains';
 import { expect, it, vi } from 'vitest';
 import { ensNamehash, leafHash } from '../../core/encoding';
-import { TransactionNotAppliedError } from '../types';
+import { TransactionNotAppliedError } from './types';
 import { createErc2429Backend } from './index';
 import { multisigRecoveryAbi } from './abi';
 

@@ -50,7 +50,9 @@ if [[ "$chain_id" != 31337 ]]; then
 fi
 
 mkdir -p app/public/deployments
-forge script script/DeployDemo.s.sol:DeployDemo --rpc-url "$rpc_url" --broadcast --private-key "$anvil_key_0"
+# The generated verifier has its own compiler and is loaded from its artifact by the script.
+forge build
+forge script script/DeploySMR.s.sol:DeploySMR --rpc-url "$rpc_url" --broadcast --private-key "$anvil_key_0"
 npm --prefix app run dev -- --port 5173 --strictPort &
 vite_pid=$!
 wait "$vite_pid"

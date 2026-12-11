@@ -3,12 +3,12 @@ import { readFile } from 'node:fs/promises'
 import { createPublicClient, createWalletClient, getAddress, http, zeroHash, type Address } from 'viem'
 import { foundry } from 'viem/chains'
 import { createErc2429Backend } from '../src/backends/erc2429'
-import { executeHash, partialReveal, publicHash, treeLeaf } from '../src/core/encoding'
+import { executeHash, leafHash, partialReveal, publicHash, treeLeaf } from '../src/core/encoding'
+import { encodeRecoverCalldata } from '../src/core/calldata'
 import { derivePrivateHash, newKdf } from '../src/core/kdf'
 import { decryptKit, encryptKit, type KitGuardian } from '../src/core/kit'
-import { merkleRoot } from '../src/core/merkle'
+import { merkleRoot, multiProof } from '../src/core/merkle'
 import { POINT } from '../src/core/weights'
-import { checkActive, guardianId, proofFor, requestFor, unlockContext } from '../src/owner/recover/recovery'
 import { demoAccounts } from '../src/wallet/anvil-accounts'
 
 export async function runRecovery() {
@@ -38,7 +38,12 @@ export async function runRecovery() {
     { kind: 'address', label: 'Bob', address: bob.address, weight },
     { kind: 'ens', label: 'Carol', ensName: 'carol.eth', ensNode: ens.node, weight },
   ]
-  const root = merkleRoot(guardians.map(g => treeLeaf(guardianId(g), BigInt(g.weight))))
+  const pairs = guardians.map(g => ({
+    leafHash: leafHash(g.kind === 'address' ? g.address : g.ensNode),
+    weight: BigInt(g.weight),
+  }))
+  const leaves = pairs.map(g => treeLeaf(g.leafHash, g.weight))
+  const root = merkleRoot(leaves)
   const password = 'correct horse battery staple' // Public local test fixture.
   const kdf = newKdf()
   const secret = await derivePrivateHash(password, kdf)
@@ -51,9 +56,10 @@ export async function runRecovery() {
 
   const kit = await decryptKit(backup, password)
   assert(kit.partialReveal)
-  const open = unlockContext(kit, kit.partialReveal)
-  await checkActive(requester, open)
-  const request = requestFor(open, newOwner.address)
+  const active = await requester.readState(kit.account)
+  assert.equal(active.nonce, BigInt(kit.setupNonce))
+  assert.equal(active.active?.publicHash, publicHash(kit.partialReveal, kit.merkleRoot))
+  const request = { ...context, calldest: kit.account, calldata: encodeRecoverCalldata(newOwner.address), partialReveal: kit.partialReveal }
   console.log('Setup confirmed. Encrypted kit reopened and matched active protection.')
 
   const aliceId = { signer: alice.address, ensNode: zeroHash }
@@ -68,7 +74,8 @@ export async function runRecovery() {
   assert(await requester.isApproved(request, carolId))
   console.log('Approvals confirmed. Anvil #1 approved directly and #4 relayed the carol.eth signature from #3.')
 
-  const proof = proofFor(kit, [true, false, true])
+  const selected = [true, false, true]
+  const proof = { guardians: pairs.filter((_, i) => selected[i]), ...multiProof(leaves, selected) }
   const opening = executeHash(await derivePrivateHash(password, kit.kdf), kit.recoveryContract, BigInt(kit.setupNonce))
   await requester.waitForSuccess(await requester.execute(context, {
     executeHash: opening, calldata: request.calldata, merkleRoot: kit.merkleRoot, ...proof,

@@ -45,9 +45,9 @@ function OwnerHome() {
   return <>
     <div className="page-heading"><h1>Your account</h1><p>Choose what you want to do with your smart account.</p></div>
     <nav className="choice-grid owner-actions" aria-label="Account actions">
-      <Choice href="/owner/setup" title="Protect my account" text="Choose a password and friends. Save a recovery kit for later." icon="status" testId="owner-protect"/>
-      <Choice href="/owner/recover" title="Recover my account" text="Open your kit and ask friends to help you move control to a new wallet." icon="key" accent testId="owner-recover"/>
-      <Choice href="/owner/status" title="Check protection" text="See your active protection and manage a pending change." icon="friends" testId="owner-status"/>
+      <Choice href="/owner/setup" title="Protect my account" text="Choose your friends and save your kit. Activate protection after the waiting period." icon="status" testId="owner-protect"/>
+      <Choice href="/owner/recover" title="Recover my account" text="Open your kit, prepare the next one and ask your friends to approve your new wallet." icon="key" accent testId="owner-recover"/>
+      <Choice href="/owner/status" title="Check protection" text="See when a change is ready, manage approvals or finish a scheduled recovery." icon="friends" testId="owner-status"/>
     </nav>
   </>
 }

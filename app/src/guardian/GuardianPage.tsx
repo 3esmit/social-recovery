@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { isAddress } from 'viem'
-import { CalldataPreview } from '../CalldataPreview'
-import { decodeRecoveryCalldata } from '../core/calldata'
-import { decodeRequestFragment, encodeResponseFragment, pastedFragment, sanitizeDisplayText, type ApprovalRequest, type ApprovalResponse } from '../core/payloads'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { getTypesForEIP712Domain, isAddressEqual } from 'viem'
+import { typedRecovery, recoveryDigest } from '../core/smr/model'
+import { decodeRequestFragment, encodeResponseFragment, type ApprovalResponse, type Invitation } from '../core/smr/payloads'
+import { sanitizeDisplayText } from '../core/validation'
 import { useAppSession } from '../session'
 import { AddressChip, CopyButton, Stepper } from '../ui/shared'
 import { useGuardianApproval } from './useGuardianApproval'
@@ -30,33 +30,6 @@ function PasteRequest({ onOpen, problem }: { onOpen: (input: string) => void; pr
   </section>
 }
 
-function FriendIdentity({ approval, request }: {
-  approval: ReturnType<typeof useGuardianApproval>
-  request: ApprovalRequest
-}) {
-  const { backend, walletAddress, canWrite } = useAppSession()
-  return <fieldset disabled={Boolean(approval.progress || approval.submitted)}>
-    <legend>How are you listed?</legend>
-    {request.suggestedSigner && <p>Your friend sent this invitation to {isAddress(request.suggestedSigner)
-      ? <AddressChip address={request.suggestedSigner} /> : <strong>{request.suggestedSigner}</strong>}.</p>}
-    {!approval.useEns && walletAddress && request.suggestedSigner && isAddress(request.suggestedSigner) &&
-      walletAddress.toLowerCase() !== request.suggestedSigner.toLowerCase() &&
-      <p role="status">This invitation names a different wallet. Connect the invited wallet or choose the ENS name your friend enrolled.</p>}
-    <label><input type="radio" name="guardian-identity" checked={!approval.useEns}
-      onChange={() => approval.selectIdentity(false)} /> My connected wallet</label>
-    {backend?.capabilities.supportsEns && <label><input type="radio" name="guardian-identity"
-      data-testid="guardian-use-ens" checked={approval.useEns} onChange={() => approval.selectIdentity(true)} /> I’m listed by my ENS name</label>}
-    {approval.useEns && <>
-      <label htmlFor="guardian-ens-name">Your ENS name</label>
-      <input id="guardian-ens-name" data-testid="guardian-ens-name" value={approval.ensName} placeholder="carol.eth"
-        maxLength={255} autoCorrect="off" autoCapitalize="none" spellCheck={false} onChange={e => approval.editName(e.target.value)} />
-      <button type="button" className="secondary" data-testid="guardian-check-ens" disabled={!canWrite || !approval.ensName.trim()}
-        onClick={() => void approval.checkName()}>Check ENS name</button>
-      {approval.confirmedNode && walletAddress && <p role="status">Confirmed. This name points to <AddressChip address={walletAddress} />.</p>}
-    </>}
-  </fieldset>
-}
-
 function ShareResponse({ response }: { response: ApprovalResponse }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])
@@ -64,9 +37,7 @@ function ShareResponse({ response }: { response: ApprovalResponse }) {
   url.hash = encodeResponseFragment(response)
   return <section className="card" aria-labelledby="share-reply">
     <h2 tabIndex={-1} id="share-reply" ref={heading}>Send this back to your friend</h2>
-    <p>{response.method === 'onchain'
-      ? 'Your approval is confirmed. Your friend can see it automatically, or you can share this reply.'
-      : 'Your approval is signed. Send this reply privately so your friend can submit it.'}</p>
+    <p>Your approval is signed. Send this reply privately to the friend you spoke with so they can schedule the recovery.</p>
     <CopyButton value={url.href} label="Copy response link" testId="guardian-copy-response" />
     <details><summary>Technical details</summary>
       <label htmlFor="guardian-response">Response link</label>
@@ -75,48 +46,96 @@ function ShareResponse({ response }: { response: ApprovalResponse }) {
   </section>
 }
 
-function ReviewRequest({ request }: { request: ApprovalRequest }) {
+function duration(seconds: number) {
+  const units = [['day', 86_400], ['hour', 3_600], ['minute', 60], ['second', 1]] as const
+  const parts: string[] = []
+  for (const [unit, size] of units) {
+    const count = Math.floor(seconds / size)
+    if (count) parts.push(`${count} ${unit}${count === 1 ? '' : 's'}`)
+    seconds %= size
+  }
+  return parts.join(', ') || 'No waiting period'
+}
+
+function formatDeadline(seconds: number) {
+  const date = new Date(seconds * 1000)
+  return Number.isNaN(date.valueOf()) ? `Unix timestamp ${seconds}` : date.toLocaleString(undefined, { timeZoneName: 'short' })
+}
+
+function RequestSummary({ invitation, networkName, delay, allowWalletExport }: {
+  invitation: Invitation; networkName: string; delay?: number; allowWalletExport: boolean
+}) {
+  const { request, chainId, module } = invitation
+  const typed = typedRecovery(chainId, module, request)
+  const signingData = JSON.stringify({
+    ...typed, types: { ...typed.types, EIP712Domain: getTypesForEIP712Domain({ domain: typed.domain }) },
+  }, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value)
+  return <section className="card" aria-labelledby="guardian-review">
+    <h2 id="guardian-review">Review the request</h2>
+    <p>A friend asks you to help recover <AddressChip address={request.account} />. If enough friends approve, control of this account can move to <AddressChip address={request.newOwner} /> after the waiting period.</p>
+    <p>Your approval also authorizes the next recovery policy. Its commitment is in Technical details below.</p>
+    <dl>
+      <dt>Network</dt><dd>{networkName} (chain {chainId})</dd>
+      <dt>Recovery module</dt><dd><AddressChip address={module} /></dd>
+      <dt>Last time to schedule</dt><dd>{formatDeadline(request.validUntil)}</dd>
+      <dt>Waiting period after scheduling</dt><dd>{delay === undefined ? 'Checking the network…' : duration(delay)}</dd>
+      <dt>Your enrolled {invitation.kind === 1 ? 'smart wallet' : 'wallet'}</dt><dd><AddressChip address={invitation.signer} /></dd>
+    </dl>
+    {(invitation.label || invitation.message) && <div className="requester-note">
+      <h3>Message from the requester (not verified)</h3>
+      {invitation.label && <p>{invitation.label}</p>}
+      {invitation.message && <p>{invitation.message}</p>}
+    </div>}
+    <details><summary>Technical details</summary>
+      <dl>
+        <dt>Account</dt><dd><code>{request.account}</code></dd>
+        <dt>New owner</dt><dd><code>{request.newOwner}</code></dd>
+        <dt>Recovery module</dt><dd><code>{module}</code></dd>
+        <dt>Guardian signer</dt><dd><code>{invitation.signer}</code></dd>
+        <dt>Signing method</dt><dd>{invitation.kind === 0 ? 'Ethereum signing key' : 'ERC-1271 smart wallet'}</dd>
+        <dt>Policy epoch</dt><dd>{String(request.epoch)}</dd>
+        <dt>Request nonce</dt><dd>{String(request.nonce)}</dd>
+        <dt>Successor policy commitment</dt><dd><code>{request.nextCommitment}</code></dd>
+        <dt>Successor policy salt</dt><dd><code>{request.nextSalt}</code></dd>
+        <dt>Request digest</dt><dd><code>{recoveryDigest(chainId, module, request)}</code></dd>
+      </dl>
+      {allowWalletExport && <CopyButton value={signingData} label="Copy typed request for smart wallet" />}
+    </details>
+  </section>
+}
+
+function ReviewRequest({ invitation }: { invitation: Invitation }) {
   const session = useAppSession()
-  const unknown = decodeRecoveryCalldata(request.calldata).kind === 'unknown'
-  const approval = useGuardianApproval(request, unknown, session)
-  const { walletAddress, walletChainId, networkName, backend, signDigest } = session
-  const current = approval.response ? 2 : approval.contactChecked ? 1 : 0
+  const approval = useGuardianApproval(invitation, session)
+  const smartWallet = invitation.kind === 1
+  const wrongNetwork = session.walletAddress && session.walletChainId !== invitation.chainId
   return <>
-    <Stepper steps={steps} current={current} />
+    <Stepper steps={steps} current={approval.response ? 2 : approval.confirmed ? 1 : 0} />
     {approval.response ? <ShareResponse response={approval.response} /> : <>
-      <section className="card" aria-labelledby="guardian-review">
-        <h2 id="guardian-review">Review the request</h2>
-        <p>{request.label ? 'The requester below asks' : 'A friend asks'} you to help recover account <AddressChip address={request.account} /> on <strong>{networkName}</strong> (chain {request.chainId}).</p>
-        <CalldataPreview calldata={request.calldata} account={request.account} />
-        {(request.label || request.message) && <div className="requester-note">
-          <h3>Message from the requester (not verified)</h3>
-          {request.label && <p>{request.label}</p>}
-          {request.message && <p>{request.message}</p>}
-        </div>}
-      </section>
+      <RequestSummary invitation={invitation} networkName={session.networkName} delay={approval.read?.delay} allowWalletExport={approval.canImport} />
       <section className="card" aria-labelledby="guardian-confirm">
         <h2 id="guardian-confirm">Confirm with your friend</h2>
-        <p>Call your friend on a number you already know. Check the account and the new owner’s full wallet address together before approving.</p>
-        <FriendIdentity approval={approval} request={request} />
-        <fieldset disabled={Boolean(approval.progress || approval.submitted)}>
-          <legend>Before approving</legend>
-          <label><input type="checkbox" data-testid="guardian-confirm-friend" checked={approval.contactChecked}
-            onChange={e => approval.setContactChecked(e.target.checked)} /> I spoke with my friend and confirmed this request and its destination.</label>
-          {unknown && <label className="call-warning"><input type="checkbox" data-testid="guardian-unknown-override"
-            checked={approval.acceptUnknown} onChange={e => approval.setAcceptUnknown(e.target.checked)} />
-            I understand this unrecognized call could do more than change the owner, and I verified the exact action.</label>}
-        </fieldset>
-        {!walletAddress ? <p>Connect your wallet to approve.</p> : walletChainId !== request.chainId &&
-          <p role="alert">Switch to {networkName} in your wallet before approving.</p>}
-        <div className="actions">
-          <button type="button" data-testid="guardian-approve-onchain" disabled={!approval.ready}
-            onClick={() => void approval.approve('onchain')}>{approval.submitted ? 'Check confirmation' : 'Approve onchain'}</button>
-          {!approval.submitted && signDigest && backend?.capabilities.supportsOffchainSignature && <button type="button" className="secondary"
-            data-testid="guardian-approve-signature" disabled={!approval.ready} onClick={() => void approval.approve('signature')}>Sign an approval</button>}
-        </div>
-        <p>Onchain approval costs a network fee. If your friend enrolled an ERC-1271 smart wallet, connect that wallet and use its onchain confirmation process.
-          {signDigest && backend?.capabilities.supportsOffchainSignature &&
-            ' You can also sign in your demo wallet and let your friend pay the network fee.'}</p>
+        <p>Call your friend on a number you already know. Check the full account and new owner addresses together before signing.</p>
+        <p>Once you share your signature, your friend can submit it before the deadline. You cannot take back a delivered copy. If your approval is used, your wallet address and signature become public.</p>
+        <label><input type="checkbox" data-testid="guardian-confirm-friend" checked={approval.confirmed} disabled={!!approval.progress}
+          onChange={e => approval.setConfirmed(e.target.checked)} /> I spoke with my friend and confirmed the account and its new owner.</label>
+        {!session.walletAddress && !smartWallet ? <p>Connect a wallet on {session.networkName} to continue.</p> : wrongNetwork ?
+          <p role="alert">Switch to {session.networkName} in your wallet before approving.</p> :
+          !approval.signingWalletMatches && !smartWallet && <p role="alert">This invitation names a different wallet. Connect the wallet your friend enrolled.</p>}
+        {!session.backend && <p role="status">The recovery network is unavailable. Check the connection above and reload.</p>}
+        {approval.read?.problem && <div><p role="alert">{approval.read.problem}</p>
+          <button type="button" className="secondary" onClick={approval.refresh}>Refresh account</button></div>}
+        {(!smartWallet || approval.signingWalletMatches) && <button type="button" data-testid="guardian-approve-signature"
+          disabled={!approval.canSign} onClick={() => void approval.approve(false)}>Sign an approval</button>}
+        {smartWallet && <div>
+          <h3>Use your smart wallet’s approval process</h3>
+          <p>Copy the typed request from Technical details. Review it in the enrolled smart wallet on the network above. Once the wallet has all required confirmations, paste its final signature here.</p>
+          <label htmlFor="guardian-contract-signature">Signature from your smart wallet</label>
+          <textarea id="guardian-contract-signature" autoComplete="off" spellCheck={false} maxLength={8192} value={approval.signature}
+            onChange={event => approval.setSignature(event.target.value)} />
+          <button type="button" data-testid="guardian-import-signature" disabled={!approval.canImport || !approval.signature.trim()}
+            onClick={() => void approval.approve(true)}>Verify smart wallet approval</button>
+        </div>}
         {approval.progress && <p role="status">{approval.progress}</p>}
         {approval.problem && <p role="alert" className="error">{approval.problem}</p>}
       </section>
@@ -132,22 +151,22 @@ export function GuardianPage() {
     window.addEventListener('hashchange', readLocation)
     return () => window.removeEventListener('hashchange', readLocation)
   }, [])
-  let request: ApprovalRequest | undefined
-  let problem: string | undefined
-  if (input) {
+  const { invitation, problem } = useMemo(() => {
+    if (!input) return {}
     try {
-      const decoded = decodeRequestFragment(pastedFragment(input, 'request'), chainId)
-      if (backend && decoded.recoveryContract.toLowerCase() !== backend.deployment.recoveryContract.toLowerCase()) {
-        throw new Error('The request specifies a different recovery contract.')
+      const decoded = decodeRequestFragment(input, chainId)
+      if (backend && (!isAddressEqual(decoded.module, backend.deployment.module) ||
+          !isAddressEqual(decoded.request.account, backend.deployment.account))) {
+        throw new Error('The invitation names a different account or recovery module.')
       }
-      request = decoded
+      return { invitation: decoded }
     } catch (cause) {
-      problem = cause instanceof Error ? sanitizeDisplayText(cause.message.slice(0, 200)) : 'Unrecognized request format.'
+      return { problem: cause instanceof Error ? sanitizeDisplayText(cause.message.slice(0, 200)) : 'Unrecognized request format.' }
     }
-  }
+  }, [backend, chainId, input])
   return <>
     <h1>Help a friend recover their account</h1>
-    {request ? <ReviewRequest key={JSON.stringify([input, walletAddress, walletChainId])} request={request} />
+    {invitation ? <ReviewRequest key={JSON.stringify([input, walletAddress, walletChainId])} invitation={invitation} />
       : <PasteRequest onOpen={setInput} problem={problem} />}
   </>
 }

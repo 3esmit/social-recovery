@@ -43,3 +43,16 @@ export function displayText(value: unknown, field: string, maxLength: number): s
   }
   return sanitizeDisplayText(value)
 }
+
+export function parseUniqueFields(json: string): unknown {
+  const value: unknown = JSON.parse(json)
+  // The schemas have disjoint member names at every level. Reject repeated names even when escaped.
+  const names = new Set<string>()
+  for (const token of json.matchAll(/("(?:\\.|[^"\\])*")\s*(:)?/g)) {
+    if (!token[2]) continue
+    const name: string = JSON.parse(token[1])
+    if (names.has(name)) throw new Error('Duplicate field in recovery data.')
+    names.add(name)
+  }
+  return value
+}

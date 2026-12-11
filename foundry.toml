@@ -18,6 +18,7 @@ fs_permissions = [
     { access = "read", path = "./circuits/recovery/artifacts/vk" },
     { access = "read", path = "./circuits/recovery/manifest.json" },
     { access = "write", path = "./app/public/deployments/31337.json" },
+    { access = "read-write", path = "./app/public/deployments/31337.manifest.json" },
 ]
 
 [profile.default.fuzz]

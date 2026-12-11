@@ -1,19 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { nonzeroAddress } from '../../core/validation'
+import { useEffect, useMemo, useRef } from 'react'
+import { serializeKit, serializeLocator } from '../../core/smr/kit'
 import { useAppSession } from '../../session'
+import { BackupFiles } from '../../ui/BackupFiles'
 import { AddressChip, Stepper } from '../../ui/shared'
-import { formatPoints } from '../../core/weights'
 import { AccountPassword } from './AccountPassword'
-import { FriendsEditor } from './FriendsEditor'
-import { DownloadKit, SaveKit } from './SaveKit'
+import { FriendsEditor, walletKind } from './FriendsEditor'
 import { useOwnerSetup } from './useOwnerSetup'
 import { summarizeWeights } from './weights'
 
-const steps = ['Account and password', 'Friends', 'Review', 'Save kit']
-const delays = [
-  { seconds: 0n, label: 'No delay' }, { seconds: 86400n, label: '1 day' },
-  { seconds: 259200n, label: '3 days' }, { seconds: 604800n, label: '7 days' },
-]
+const steps = ['Account and password', 'Friends', 'Review', 'Back up and protect']
 const headings = ['Protect my account', 'Choose your recovery friends', 'Review your protection', 'Save your recovery kit']
 
 interface SetupProps {
@@ -23,17 +18,13 @@ interface SetupProps {
 
 export function OwnerSetup({ active = true, onBackupPendingChange }: SetupProps = {}) {
   const session = useAppSession()
-  const [selectedAccount] = useState(() => {
-    const preferred = new URLSearchParams(window.location.search).get('account')
-    if (preferred === null) return undefined
-    try { return nonzeroAddress(preferred, 'account') } catch { return null }
-  })
-  const setup = useOwnerSetup({ ...session, canWrite: active && session.canWrite, account: selectedAccount === undefined ? session.account : selectedAccount })
-  const { backend, canWrite } = session
-  const { step, account, state, friends, delay, message, activity, prepared, confirmed, pendingChange } = setup
-  const [downloaded, setDownloaded] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const backupPending = !saved && (!!prepared || (step === 2 && !!activity))
+  const setup = useOwnerSetup({ ...session, canWrite: active && session.canWrite })
+  const { account, backend, canWrite } = session
+  const { step, state, friends, threshold, message, activity, kit, finished } = setup
+  const backupPending = !finished && (!!kit || (step === 2 && !!activity))
+  const files = useMemo(() => kit && ({
+    kitText: serializeKit(kit), locatorText: serializeLocator(kit.locator), epoch: kit.locator.epoch,
+  }), [kit])
   useEffect(() => { onBackupPendingChange?.(backupPending) }, [backupPending, onBackupPendingChange])
   useEffect(() => {
     if (!backupPending) return
@@ -47,46 +38,49 @@ export function OwnerSetup({ active = true, onBackupPendingChange }: SetupProps 
     if (previous.current !== step) heading.current?.focus()
     previous.current = step
   }, [step])
-  const weights = summarizeWeights(friends.map(({ guardian }) => BigInt(guardian.weight)))
+  const weights = summarizeWeights(friends.map(friend => friend.weight), threshold)
   if (!active) return null
+  const proposal = state?.pendingPolicy
+  const activationDate = proposal && proposal.candidate.commitment === kit?.policy.commitment && new Date(proposal.activateAfter * 1000)
   return <article className="flow setup-flow">
     <Stepper steps={steps} current={step} />
-    <h1 tabIndex={-1} ref={heading}>{headings[step]}</h1>
+    <h1 tabIndex={-1} ref={heading}>{finished ? 'Protection status' : headings[step]}</h1>
     {message && <p role="alert" className="error">{message}</p>}
     {activity && <p className="notice" role="status" data-testid="setup-working"><progress aria-label={activity} /> {activity}</p>}
-    {step === 0 && <AccountPassword account={account} busy={!!activity} canContinue={canWrite}
-      onContinue={setup.chooseAccount} />}
+    {step === 0 && <AccountPassword account={account} busy={!!activity} canContinue={canWrite} onContinue={setup.chooseAccount} />}
     {step === 1 && backend && <>
-      <FriendsEditor backend={backend} friends={friends} onChange={setup.setFriends} />
-      <label>Wait before changing friends in the future
-        <select value={delay.toString()} data-testid="setup-delay" onChange={e => setup.setDelay(BigInt(e.target.value))}>
-          {delays.map(option => <option key={option.label} value={option.seconds.toString()}>{option.label}</option>)}
-        </select>
-      </label>
-      <p>First-time protection starts as soon as your wallet confirms it. This waiting period gives you time to cancel later changes. A replacement follows the waiting period chosen in your current setup.</p>
-      <div className="button-row"><button className="secondary" onClick={setup.editPassword}>Back</button>
-        <button data-testid="setup-next-friends" disabled={!weights.reachable} onClick={() => { setup.setMessage(''); setup.setStep(2) }}>Review protection</button></div>
+      <FriendsEditor backend={backend} networkName={session.networkName} friends={friends} onChange={setup.setFriends}
+        threshold={threshold} onThreshold={setup.setThreshold} />
+      <div className="button-row"><button className="secondary" onClick={setup.restart}>Back</button>
+        <button data-testid="setup-next-friends" disabled={!weights.reachable || !canWrite}
+          onClick={() => setup.setStep(2)}>Review protection</button></div>
     </>}
-    {step === 2 && account && <>
+    {step === 2 && account && state && <>
       <p>Protect <AddressChip address={account} /> on {session.networkName} with your password and these friends.</p>
-      <ul className="friend-list" aria-label="Friends in this setup">{friends.map(({ guardian, resolved }, i) =>
-        <li key={resolved}><strong>{guardian.label || (guardian.kind === 'ens' ? guardian.ensName : undefined) || `Friend ${i + 1}`}</strong>
-          {guardian.kind === 'ens' && guardian.label && <span>{guardian.ensName}</span>}
-          <AddressChip address={resolved} /><span>{formatPoints(BigInt(guardian.weight))} points</span></li>)}</ul>
-      <p>{weights.description}</p>
-      <p>Waiting period for future changes: {delays.find(d => d.seconds === delay)?.label.toLowerCase()}.</p>
-      {state?.active && <p>Your current friends can still help until this change is activated. Keep your current kit during the waiting period.</p>}
-      {state?.pending && <p>Confirming this setup will replace the change already waiting for activation.</p>}
-      <div className="button-row">{!prepared && <button className="secondary" disabled={!!activity} onClick={() => setup.setStep(1)}>Back</button>}
-        <button data-testid="setup-submit" disabled={!canWrite || !!activity} onClick={() => void setup.submit()}>
-          {setup.transaction ? 'Check setup transaction' : prepared ? 'Retry setup' : 'Confirm and protect my account'}</button></div>
-      {prepared && <div className="notice"><p>Your encrypted kit is ready. Keep a copy while waiting for confirmation.</p>
-        <DownloadKit encrypted={prepared.encrypted} onDownload={() => setDownloaded(true)} />
-        {downloaded && !activity && <button type="button" className="secondary" onClick={() => {
-          setup.startOver(); setDownloaded(false)
-        }}>I saved this kit. Start over</button>}</div>}
+      <ul className="friend-list" aria-label="Friends in this setup">{friends.map((friend, i) =>
+        <li key={friend.address}><strong>{friend.label || `Friend ${i + 1}`}</strong><AddressChip address={friend.address} />
+          <span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span></li>)}</ul>
+      <p>{threshold} {threshold === 1 ? 'point is' : 'points are'} needed. {weights.description}</p>
+      <p>After you propose this protection, it can be activated in {state.delay % 86400 === 0
+        ? `${state.delay / 86400} ${state.delay === 86400 ? 'day' : 'days'}` : `${state.delay} seconds`}.
+        {' '}Anyone can activate it then. You can cancel the proposal while it is waiting.</p>
+      {state.active && <p>Keep your current kit until the new protection is active. Your current friends can still help during the wait.</p>}
+      {state.pendingPolicy && <p>Submitting this proposal replaces the change already waiting and restarts its waiting period.</p>}
+      {state.queued && <p>A recovery is already scheduled. It must finish, expire or be cancelled before this proposal can activate.</p>}
+      <div className="button-row"><button className="secondary" disabled={!!activity} onClick={() => setup.setStep(1)}>Back</button>
+        <button data-testid="setup-submit" disabled={!canWrite || !!activity} onClick={() => void setup.prepare()}>Prepare encrypted kit</button></div>
     </>}
-    {step === 3 && confirmed && prepared && <SaveKit encrypted={prepared.encrypted} context={prepared.context} pending={pendingChange}
-      downloaded={downloaded} onDownload={() => setDownloaded(true)} onFinish={() => setSaved(true)} />}
+    {step === 3 && files && !finished && <>
+      <p>The app has tested this kit with your password. Save the kit and its separate receipt somewhere you can reach from a new device.</p>
+      <BackupFiles kit={files} busy={!!activity || !canWrite} onContinue={() => void setup.propose()}
+        actionTestId="setup-finish" actionLabel={setup.transaction ? 'Check setup transaction' : state?.installed ? 'Propose updated protection' : 'Install recovery protection'} />
+      {!setup.transaction && !activity && <button type="button" className="secondary" onClick={setup.restart}>Start a new setup</button>}
+    </>}
+    {finished && <div data-testid="setup-complete" className="notice" role="status">
+      <h2>{activationDate ? 'Your protection is waiting for activation' : 'Your protection is active'}</h2>
+      {activationDate && <p>Activate after <time dateTime={activationDate.toISOString()}>{activationDate.toLocaleString()}</time>.
+        {' '}Open protection status at that time to activate your policy.</p>}
+      <a className="button-link" href="/owner/status">View protection status</a>
+    </div>}
   </article>
 }

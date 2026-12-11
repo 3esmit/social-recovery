@@ -8,7 +8,6 @@ import {
   type Address,
   type Chain,
   type EIP1193Provider,
-  type Hex,
   type Transport,
 } from 'viem'
 import { foundry } from 'viem/chains'
@@ -19,8 +18,6 @@ function walletClient(address: Address, chain: Chain, transport: Transport) {
 
 export interface ConnectedWallet {
   client: ReturnType<typeof walletClient>
-  /** Signs the already domain-separated ERC-2429 digest without a personal_sign prefix. */
-  signRecoveryDigest?: (digest: Hex) => Promise<Hex>
 }
 
 export interface DemoAccount {
@@ -45,7 +42,6 @@ export async function connectInjectedWallet(provider: EIP1193Provider, prompt = 
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: { default: { http: [] } }, // The injected provider supplies the transport.
   })
-  // personal_sign adds its own prefix and eth_sign is provider-dependent. Use onchain approve.
   return { client: walletClient(getAddress(address), chain, custom(provider, { retryCount: 0 })) }
 }
 
@@ -54,7 +50,7 @@ export async function switchInjectedChain(provider: EIP1193Provider, chainId: nu
   await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${chainId.toString(16)}` }] })
 }
 
-function localTransport(rpcUrl: string, chainId: number | bigint) {
+export function localTransport(rpcUrl: string, chainId: number | bigint) {
   if (chainId !== foundry.id && chainId !== BigInt(foundry.id)) return undefined
   let url: URL
   try {
@@ -74,6 +70,13 @@ function localTransport(rpcUrl: string, chainId: number | bigint) {
   })
 }
 
+// Public addresses from Anvil's default deterministic deployment. The browser needs no keys.
+const localDemoAddresses: readonly Address[] = [
+  '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+  '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+  '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+]
+
 export async function listLocalDemoAccounts(
   rpcUrl: string,
   configuredChainId: number | bigint,
@@ -87,8 +90,7 @@ export async function listLocalDemoAccounts(
   } catch {
     return []
   }
-  const { demoAccounts } = await import('./anvil-accounts')
-  return demoAccounts.map(({ address }, index) => ({ address, label: `Anvil #${index}` }))
+  return localDemoAddresses.map((address, index) => ({ address, label: `Anvil #${index}` }))
 }
 
 export async function connectLocalDemoWallet(
@@ -100,22 +102,10 @@ export async function connectLocalDemoWallet(
   const transport = localTransport(rpcUrl, configuredChainId)
   if (!transport) throw new Error('The local demo wallet requires a loopback RPC and chain 31337.')
   const client = walletClient(getAddress(address), foundry, transport)
-  async function checkChain() {
-    if (await client.getChainId() !== foundry.id) {
-      throw new Error('The local RPC must report chain 31337 to use an Anvil demo account.')
-    }
+  if (await client.getChainId() !== foundry.id) {
+    throw new Error('The local RPC must report chain 31337 to use an Anvil demo account.')
   }
-  await checkChain()
-  const { demoAccounts } = await import('./anvil-accounts')
-  const signer = demoAccounts.find((account) => account.address === client.account.address)
-  if (!signer) throw new Error('Choose one of the offered Anvil demo accounts.')
-  return {
-    // Anvil handles transactions for its unlocked demo accounts. Raw approval signing stays local.
-    client,
-    async signRecoveryDigest(digest) {
-      if (!/^0x[0-9a-fA-F]{64}$/.test(digest)) throw new Error('Expected a 32-byte recovery digest.')
-      await checkChain()
-      return signer.sign({ hash: digest })
-    },
-  }
+  if (!localDemoAddresses.includes(client.account.address)) throw new Error('Choose one of the offered Anvil demo accounts.')
+  // Anvil signs typed data and transactions for the selected unlocked account.
+  return { client }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "erc2429-recovery-app",
+  "name": "secret-multisig-recovery-app",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,10 +11,15 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "e2e": "playwright test",
-    "generate:abi": "node scripts/generate-abi.mjs",
-    "generate:vectors": "python3 ../scripts/generate-ui-vectors.py"
+    "generate:abi": "node scripts/generate-smr-abi.mjs",
+    "generate:vectors": "python3 -B ../docs/reference/smr_ui_vectors.py",
+    "legacy:generate:abi": "node scripts/generate-abi.mjs",
+    "legacy:generate:vectors": "python3 ../scripts/generate-ui-vectors.py"
   },
   "dependencies": {
+    "@aztec-foundation/bb.js": "6.1.0",
+    "@noble/ciphers": "1.3.0",
+    "@noir-lang/noir_js": "1.0.0",
     "hash-wasm": "4.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

@@ -35,7 +35,7 @@ async function start(switchAllowed = true) {
   const backendFor = vi.fn<(client?: WalletClient) => RecoveryBackend>(() => ({} as RecoveryBackend))
   vi.stubGlobal('ethereum', provider)
   vi.mocked(loadLocalDeployment).mockResolvedValue({
-    chainId: 11155111, networkName: 'Sepolia', account: null, rpcUrl: 'https://example.test', backendFor,
+    chainId: 11155111, networkName: 'Sepolia', account: alice, rpcUrl: 'https://example.test', backendFor,
   })
   const { result } = renderHook(useAppSession, { wrapper: AppSessionProvider })
   await waitFor(() => expect(result.current.backend).toBeTruthy())
@@ -79,4 +79,18 @@ it('explains manual switching when the provider does not support it', async () =
   expect(result.current.walletError).toMatch(/switch to Sepolia.*reconnect/)
   expect(result.current.walletAddress).toBe(alice)
   expect(result.current.canWrite).toBe(false)
+})
+
+it('keeps listening during a pending refresh and discards an older wallet reply', async () => {
+  const { result, provider, setAccounts, setChain } = await start()
+  let release!: (accounts: string[]) => void
+  provider.request.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  act(() => setAccounts([bob]))
+  await waitFor(() => expect(result.current.pending).toBe(true))
+  expect(result.current.canWrite).toBe(false)
+  act(() => setChain('0xaa36a7'))
+  await waitFor(() => expect(result.current.canWrite).toBe(true))
+  expect(result.current.walletAddress).toBe(bob)
+  await act(async () => { release([alice]) })
+  expect(result.current.walletAddress).toBe(bob)
 })

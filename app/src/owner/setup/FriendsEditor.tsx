@@ -1,137 +1,121 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Address } from 'viem'
+import { normalize } from 'viem/ens'
 import type { RecoveryBackend } from '../../backends/types'
-import type { KitGuardian } from '../../core/kit'
+import type { EnrollmentFriend } from '../../core/smr/kit'
 import { nonzeroAddress, sanitizeDisplayText } from '../../core/validation'
-import { formatPoints } from '../../core/weights'
 import { AddressChip } from '../../ui/shared'
-import { summarizeWeights, weightFromPoints } from './weights'
+import { summarizeWeights } from './weights'
 
-export interface SetupFriend {
-  guardian: KitGuardian
-  resolved: Address
-}
+export interface SetupFriend extends EnrollmentFriend { ensName?: string }
+export const walletKind = (kind: 0 | 1) => kind === 0 ? 'Signing key' : 'Smart wallet'
 
 interface Props {
   backend: RecoveryBackend
+  networkName: string
   friends: SetupFriend[]
   onChange: (friends: SetupFriend[]) => void
+  threshold: number
+  onThreshold: (value: number) => void
 }
 
-export function FriendsEditor({ backend, friends, onChange }: Props) {
+export function FriendsEditor({ backend, networkName, friends, onChange, threshold, onThreshold }: Props) {
   const [identifier, setIdentifier] = useState('')
   const [label, setLabel] = useState('')
-  const [points, setPoints] = useState('50')
-  const [pending, setPending] = useState<SetupFriend>()
+  const [points, setPoints] = useState('1')
+  const [kind, setKind] = useState<0 | 1>(0)
+  const [pending, setPending] = useState<SetupFriend | null>(null)
   const [lookingUp, setLookingUp] = useState(false)
   const [error, setError] = useState('')
-  const identifierInput = useRef<HTMLInputElement>(null)
-  const summary = summarizeWeights(friends.map(({ guardian }) => BigInt(guardian.weight)))
+  const summary = summarizeWeights(friends.map(friend => friend.weight), threshold)
+  function edit() { setPending(null); setError('') }
 
   function append(friend: SetupFriend) {
-    if (friends.some(({ resolved, guardian }) => resolved.toLowerCase() === friend.resolved.toLowerCase() ||
-      (guardian.kind === 'ens' && friend.guardian.kind === 'ens' && guardian.ensNode === friend.guardian.ensNode))) {
-      setError('That friend is already on your list. Choose a different wallet or name.')
+    if (friends.some(item => item.address.toLowerCase() === friend.address.toLowerCase())) {
+      setError('This wallet is already on your list. Choose a different friend.')
       return
     }
     onChange([...friends, friend])
     setIdentifier('')
     setLabel('')
-    setPending(undefined)
-    identifierInput.current?.focus()
+    setKind(0)
+    edit()
   }
 
   async function addFriend() {
     setError('')
+    if (friends.length >= 64) { setError('You can add up to 64 friends. Remove one to make room.'); return }
     if (pending) { append(pending); return }
-    let weight: string
-    try {
-      weight = weightFromPoints(points).toString()
-    } catch {
-      setError('Enter a positive number of points with up to 18 decimal places, then try again.')
+    const weight = Number(points)
+    if (!/^\d+$/.test(points) || weight < 1 || weight > 65535) {
+      setError('Give this friend a whole number of points between 1 and 65,535.')
       return
     }
-    const name = identifier.trim()
-    const friendLabel = sanitizeDisplayText(label).trim()
-    if (friendLabel.length > 160) {
-      setError('Use a shorter name for your friend, up to 160 characters.')
-      return
-    }
-    if (/^0x/i.test(name)) {
+    const identifierText = identifier.trim()
+    const nickname = sanitizeDisplayText(label).trim()
+    if (/^0x/i.test(identifierText)) {
       try {
-        const address = nonzeroAddress(name, 'Friend address')
-        append({ resolved: address, guardian: { kind: 'address', address, weight, label: friendLabel } })
+        append({ kind, address: nonzeroAddress(identifierText, 'friend'), weight, label: nickname })
       } catch {
-        setError('That wallet address is incomplete or invalid. Copy the address from your friend’s wallet and try again.')
+        setError('The wallet address is incomplete. Copy the full address from your friend and try again.')
       }
-      return
-    }
-    if (!name || name.length > 255 || !backend.capabilities.supportsEns || name !== sanitizeDisplayText(name)) {
-      setError('Enter a wallet address or a supported ENS name, then try again.')
       return
     }
     setLookingUp(true)
     try {
-      const { address, node } = await backend.resolveEns(name)
-      if (!address) {
-        setError('This name has no wallet on this network. Check the spelling or ask your friend for a wallet address.')
-        return
-      }
-      setPending({ resolved: address, guardian: { kind: 'ens', ensName: name, ensNode: node, label: friendLabel, weight } })
+      if (!identifierText.includes('.') || identifierText !== sanitizeDisplayText(identifierText)) throw new Error()
+      const name = normalize(identifierText)
+      const result = await backend.resolveEns(name)
+      const address: Address = nonzeroAddress(result.address, 'ENS address')
+      setPending({ kind, address, weight, ensName: name, label: nickname ? `${nickname} (${name})` : name })
     } catch {
-      setError('We couldn’t look up that ENS name. Check the spelling and network, then try again.')
+      setError('This name could not be resolved on this network. Check the spelling or confirm the wallet address directly with your friend.')
     } finally {
       setLookingUp(false)
     }
   }
 
-  function edit() { setPending(undefined); setError('') }
-
   return <div className="friends-editor">
-    <p>Choose people you trust to recognize you if you lose access to your wallet.</p>
-    <fieldset disabled={lookingUp}>
+    <p>Choose people who will recognize you if you lose your wallet. Their names and points are private.</p>
+    <fieldset disabled={lookingUp || friends.length >= 64}>
       <legend>Add a recovery friend</legend>
       <label>Friend’s wallet address or ENS name
-        <input ref={identifierInput} data-testid="friend-identifier" value={identifier} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        <input data-testid="friend-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
           maxLength={255} onChange={e => { edit(); setIdentifier(e.target.value) }} placeholder="Address or name.eth" />
       </label>
-      <label>Friend’s name or nickname (optional)
+      <label>Name or contact hint (optional)
         <input data-testid="friend-label" value={label} maxLength={160} onChange={e => { edit(); setLabel(e.target.value) }} />
       </label>
-      <label>How much does this friend count?
-        <input data-testid="friend-points" inputMode="decimal" value={points} maxLength={79}
-          aria-describedby="friend-point-target" onChange={e => { edit(); setPoints(e.target.value) }} />
+      <label>How does your friend sign?
+        <select data-testid="friend-kind" value={kind} onChange={e => { edit(); setKind(e.target.value === '1' ? 1 : 0) }}>
+          <option value="0">Signing key (ordinary wallet)</option>
+          <option value="1">Smart wallet (ERC-1271)</option>
+        </select>
       </label>
-      <div role="group" aria-label="Point presets" className="button-row">
-        {[25, 50, 75, 100].map(preset => <button type="button" className="secondary" key={preset}
-          aria-pressed={points === String(preset)} onClick={() => { edit(); setPoints(String(preset)) }}>{preset} points</button>)}
-      </div>
-      <p id="friend-point-target">Friends need 100 points together to approve a recovery.</p>
-      {pending && pending.guardian.kind === 'ens' && <div className="notice" role="status">
-        <p>{pending.guardian.ensName} resolves to <AddressChip address={pending.resolved} />. Check this wallet with your friend before adding them.</p>
-      </div>}
+      <label>How much does this friend count?
+        <input type="number" data-testid="friend-points" min={1} max={65535} step={1} value={points}
+          onChange={e => { edit(); setPoints(e.target.value) }} />
+      </label>
+      {pending && <div className="notice" role="status"><p>{pending.ensName} points to <AddressChip address={pending.address} /> on {networkName}.
+        {' '}Confirm this {walletKind(pending.kind).toLowerCase()} with your friend. Later name changes won’t change who can sign.</p></div>}
       {error && <p role="alert" className="error">{error}</p>}
       <button data-testid="friend-add" type="button" disabled={!identifier.trim() || lookingUp} onClick={() => void addFriend()}>
-        {lookingUp ? 'Looking up name…' : pending ? 'Confirm and add friend' : identifier.trim() && !/^0x/i.test(identifier.trim()) ? 'Check ENS name' : 'Add friend'}
+        {lookingUp ? 'Checking name…' : pending ? 'Confirm and add friend' : identifier.trim() && !/^0x/i.test(identifier.trim()) ? 'Check ENS name' : 'Add friend'}
       </button>
     </fieldset>
     {friends.length > 0 && <ul aria-label="Your recovery friends" className="friend-list">
-      {friends.map(({ guardian, resolved }, index) => {
-        const name = guardian.label || (guardian.kind === 'ens' ? guardian.ensName : undefined) || `Friend ${index + 1}`
-        return <li key={resolved}>
-          <strong>{name}</strong>
-          {guardian.kind === 'ens' && guardian.ensName !== name && <span> {guardian.ensName}</span>}
-          <span> <AddressChip address={resolved} /></span>
-          <span> {formatPoints(BigInt(guardian.weight))} points</span>
-          <button type="button" className="secondary" aria-label={`Remove ${name}`} onClick={() => {
-            onChange(friends.filter((_, i) => i !== index)); setError('')
-          }}>Remove</button>
-        </li>
-      })}
+      {friends.map((friend, i) => <li key={friend.address}>
+        <strong>{friend.label || `Friend ${i + 1}`}</strong><AddressChip address={friend.address} /><span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span>
+        <button type="button" className="secondary" aria-label={`Remove ${friend.label || 'friend ' + (i + 1)}`}
+          onClick={() => { onChange(friends.filter((_, index) => i !== index)); edit() }}>Remove</button>
+      </li>)}
     </ul>}
+    <label>How many points are needed to recover?
+      <input type="number" min={1} max={16 * 65535} step={1} data-testid="setup-threshold" value={threshold || ''}
+        onChange={e => onThreshold(Number(e.target.value))} />
+    </label>
     <div aria-live="polite" data-testid="friend-summary" className="summary">
-      <p><strong>{formatPoints(summary.total)} points</strong> · Needed to recover: 100 points</p>
-      <p>{summary.description}</p>
+      <p><strong>{summary.total} points available</strong> · {threshold} needed</p><p>{summary.description}</p>
     </div>
   </div>
 }

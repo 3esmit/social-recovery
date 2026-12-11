@@ -1,328 +1,233 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getAddress, toHex, zeroAddress, zeroHash, type Hex } from 'viem'
-import vector from '../../../../test/vectors/erc2429-ui.json'
-import type { ApprovalCall, RecoveryBackend, RecoveryState, SignedApproval } from '../../backends/types'
-import { encodeRecoverCalldata } from '../../core/calldata'
-import { approveHash, executeHash, leafHash } from '../../core/encoding'
-import { derivePrivateHash } from '../../core/kdf'
-import { decryptKit, type RecoveryKit } from '../../core/kit'
-import { decodeRequestFragment, encodeRequestFragment, encodeResponseFragment, type ApprovalRequest } from '../../core/payloads'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { getAddress, hexToBytes, toHex, type Hex } from 'viem'
+import vector from '../../../../test/vectors/smr-ui.json'
+import type { RecoveryBackend, RecoveryState } from '../../backends/types'
+import { createSuccessorKit, parseKit, restoreKit, serializeKit, serializeLocator, type KitLocator } from '../../core/smr/kit'
+import { recoveryDigest, type Approval } from '../../core/smr/model'
+import { decodeFinalizeFragment, encodeResponseFragment } from '../../core/smr/payloads'
+import { proveRecovery } from '../../core/smr/prover'
 import { hexBytes } from '../../core/validation'
 import { useRecovery } from './useRecovery'
 
-// The shared fixture starts at user_secret_data. Stand in only for opening the encrypted
-// file and deriving that known secret; keep the actual hash chain, links and proof builder.
-vi.mock('../../core/kit', async (load) => ({
-  ...await load<typeof import('../../core/kit')>(), decryptKit: vi.fn(),
+vi.mock('../../core/smr/prover', async load => ({
+  ...await load<typeof import('../../core/smr/prover')>(), proveRecovery: vi.fn(),
 }))
-vi.mock('../../core/kdf', async (load) => ({
-  ...await load<typeof import('../../core/kdf')>(), derivePrivateHash: vi.fn(),
+vi.mock('../../core/smr/kit', async load => ({
+  ...await load<typeof import('../../core/smr/kit')>(), restoreKit: vi.fn(), createSuccessorKit: vi.fn(),
 }))
 
-vi.mock('../../core/encoding', async (load) => {
-  const encoding = await load<typeof import('../../core/encoding')>()
-  return { ...encoding, executeHash: vi.fn(encoding.executeHash) }
-})
-
-const word = (value: string) => hexBytes(value, 'fixture hash', 32)
-const context = {
-  chainId: vector.chainId,
-  recoveryContract: getAddress(vector.recoveryContract),
-  account: getAddress(vector.account),
-}
-const kit: RecoveryKit = {
-  ...context, v: 1, setupNonce: vector.setupNonce, partialReveal: word(vector.partialReveal), merkleRoot: word(vector.merkleRoot),
-  createdAt: '2026-12-11T00:00:00.000Z',
-  kdf: { algorithm: 'argon2id', version: 19, memoryKiB: 19456, iterations: 2, parallelism: 1,
-    salt: '0x000102030405060708090a0b0c0d0e0f', outputBytes: 32 },
-  guardians: vector.guardians.map((g, i) => g.ensName
-    ? { kind: 'ens', ensNode: word(g.ensNode), ensName: g.ensName, label: 'Carol', weight: g.weight }
-    : { kind: 'address', address: getAddress(g.address), label: ['Alice', 'Bob'][i], weight: g.weight }),
-}
-
-const recipient = getAddress(vector.newOwner)
-const carol = vector.guardians[vector.signature.guardianIndex]
-const response = {
-  ...context, v: 1, method: 'signature', signer: getAddress(carol.address), ensNode: word(carol.ensNode),
-  approveHash: word(carol.approveHash), signature: hexBytes(vector.signature.bytes, 'fixture signature'),
-} as const
-
-const previousInvitation: ApprovalRequest = {
-  ...context, v: 1, calldest: context.account, partialReveal: word(vector.partialReveal),
-  calldata: encodeRecoverCalldata(getAddress(carol.address)), suggestedSigner: 'carol.eth',
-}
+const hex = (input: string) => hexBytes(input, 'test vector')
+const newOwner = getAddress(vector.request.newOwner)
+const context = { chainId: vector.chainId, module: getAddress(vector.module), account: getAddress(vector.account) }
+const manifestDigest = toHex(19, { size: 32 })
+const epoch = BigInt(vector.epoch)
+const policy = { commitment: hex(vector.commitment), salt: hex(vector.salt) }
+const locator: KitLocator = { v: 2, ...context, ...policy, epoch, manifestDigest, kitDigest: hex(vector.kit.envelopeSha256) }
+const receipt = serializeLocator(locator)
+const envelope = hexToBytes(hex(vector.kit.envelope))
+const kitText = serializeKit({locator, envelope})
+const guardians = vector.guardians.map(g => ({
+  slot: g.slot, address: getAddress(g.address), kind: g.kind === 0 ? 0 as const : 1 as const,
+  weight: g.weight, blind: hex(g.blind),
+}))
+const nextPolicy = { commitment: hex(vector.request.nextCommitment), salt: hex(vector.request.nextSalt) }
+const approvals: Approval[] = vector.approvals.map(a => ({
+  kind: a.kind === 0 ? 0 : 1, signer: getAddress(a.signer), signature: hex(a.signature),
+}))
+const digest = hex(vector.eip712.digest)
+const proof = hex(vector.proof)
+const tx = toHex(111, { size: 32 })
+const timestamp = vector.request.validUntil - 7 * 86400
 
 beforeEach(() => {
-  vi.mocked(decryptKit).mockClear().mockResolvedValue(kit)
-  vi.mocked(executeHash).mockClear()
-  vi.mocked(derivePrivateHash).mockResolvedValue(word(vector.privateHash))
+  // The kit and circuit suites exercise the KDF and proof engine separately. These
+  // stand-ins preserve the shared fixture's exact public request and private openings.
+  vi.mocked(restoreKit).mockReset().mockResolvedValue({
+    context: { ...context, epoch, manifestDigest }, guardians, key: hex(vector.key), root: hex(vector.root),
+    threshold: vector.threshold, scope: hex(vector.scope),
+  })
+  vi.mocked(createSuccessorKit).mockReset().mockResolvedValue({
+    locator: { ...locator, ...nextPolicy, epoch: epoch + 1n }, policy: nextPolicy, envelope,
+  })
+  vi.mocked(proveRecovery).mockReset().mockResolvedValue(proof)
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); history.replaceState(null, '', '/') })
 
-const approveTx = toHex(49, { size: 32 })
-const executeTx = toHex(50, { size: 32 })
-
-function fixture() {
-  const state: RecoveryState = {
-    active: { publicHash: word(vector.publicHash), timestamp: 1n, setupDelay: 0n },
-    pending: null, pendingActivatesAt: null, nonce: 0n, blockTimestamp: 1n,
-  }
-  const recorded = new Set<Hex>([word(vector.guardians[0].approveHash)])
-  let owner = getAddress(vector.guardians[1].address)
-  const at = async (req: ApprovalCall, id: Hex) =>
-    recorded.has(approveHash(id, req.partialReveal, req.calldest, req.calldata))
-
-  const backend = {
-    deployment: context, capabilities: { supportsEns: true, supportsOffchainSignature: true },
-    readState: vi.fn(async () => state),
-    readOwner: vi.fn(async () => owner),
-    isApprovedForLeaf: vi.fn(at),
-    resolveEnsNode: vi.fn(async () => getAddress(carol.address)),
-    resolveEns: vi.fn(async () => ({ node: word(carol.ensNode), address: getAddress(carol.address) })),
-    verifyPreSigned: vi.fn(async (_req: ApprovalCall, signed: SignedApproval) => {
-      if (signed.signature !== response.signature) throw new Error('Invalid signature.')
-    }),
-    approvePreSigned: vi.fn(async () => approveTx),
-    execute: vi.fn<RecoveryBackend['execute']>().mockResolvedValue(executeTx),
-    waitForSuccess: vi.fn(async (tx: Hex) => {
-      if (tx === approveTx) recorded.add(response.approveHash)
-      if (tx === executeTx) {
-        owner = recipient
-        recorded.clear() // The singleton consumes all supplied approvals on execution.
-        state.active = null
-        state.nonce = 1n
-      }
-      return tx
-    }),
-    isApproved: vi.fn<RecoveryBackend['isApproved']>(async (req, guardian) =>
-      at(req, leafHash(guardian.ensNode === zeroHash ? guardian.signer : guardian.ensNode))),
-    setup: vi.fn(), activate: vi.fn(), cancelSetup: vi.fn(), signingPayload: vi.fn(), approve: vi.fn(),
-  }
-  const { result } = renderHook(() => useRecovery(backend))
-  async function start() {
-    await act(async () => { expect(await result.current.unlock('encrypted fixture', 'a private password')).toBe(true) })
-    await act(async () => { expect(await result.current.start(recipient)).toBe(true) })
-    await waitFor(() => expect(result.current.rows[0]?.status).toBe('onchain'))
-  }
-  async function openOlderKit() {
-    const olderKit = { ...kit }
-    delete olderKit.partialReveal
-    vi.mocked(decryptKit).mockResolvedValueOnce(olderKit)
-    await act(async () => { expect(await result.current.unlock('older encrypted kit', 'a private password')).toBe(true) })
-    expect(result.current.needsInvitation).toBe(true)
-    expect(result.current.unlocked).toBeNull()
-    expect(result.current.request).toBeNull()
-    expect(executeHash).not.toHaveBeenCalled()
-  }
-  return { backend, state, recorded, result, start, openOlderKit }
+async function action(work: () => Promise<boolean>, expected = true) {
+  await act(async () => { expect(await work()).toBe(expected) })
 }
 
-describe('owner recovery', () => {
-  it.each(['root', 'nonce'] as const)('rejects an unlocked kit for a stale active %s', async (mismatch) => {
-    const { backend, state, result } = fixture()
-    if (mismatch === 'nonce') state.nonce = 1n
-    else state.active = { publicHash: toHex(5, { size: 32 }), timestamp: 0n, setupDelay: 0n }
-    await act(async () => { expect(await result.current.unlock('old kit', 'a private password')).toBe(false) })
-    expect(result.current.unlocked).toBeNull()
-    expect(result.current.request).toBeNull()
-    expect(result.current.error).toMatch(/kit.*match|match.*kit/i)
-    expect(executeHash).not.toHaveBeenCalled()
-    expect(backend.execute).not.toHaveBeenCalled()
-  })
+function setup() {
+  const state: RecoveryState = {
+    installed: true, owner: getAddress('0x5555555555555555555555555555555555555555'),
+    active: policy, epoch, nonce: BigInt(vector.request.nonce), pendingPolicy: null, queued: null,
+    delay: 100, verifier: context.module, blockTimestamp: timestamp,
+  }
+  const backend = {
+    deployment: { ...context, adapter: context.module, ens: context.module, generatedVerifier: context.module, manifestDigest,
+      verificationKeyId: manifestDigest, adapterCodeHash: manifestDigest, generatedVerifierCodeHash: manifestDigest,
+      moduleCodeHash: manifestDigest, hostCodeHash: manifestDigest },
+    canAdvanceLocalTime: true, readState: vi.fn(async () => ({...state})),
+    verifyDeployment: vi.fn<RecoveryBackend['verifyDeployment']>().mockResolvedValue(undefined),
+    verifyApproval: vi.fn<RecoveryBackend['verifyApproval']>().mockResolvedValue(undefined),
+    confirmNewOwner: vi.fn<RecoveryBackend['confirmNewOwner']>().mockResolvedValue(undefined),
+    schedule: vi.fn<RecoveryBackend['schedule']>(async (context, request) => {
+      state.nonce++
+      const executeAfter = state.blockTimestamp + state.delay
+      state.queued = { digest: recoveryDigest(context.chainId, context.module, request), executeAfter, executeUntil: executeAfter + 604800 }
+      return tx
+    }),
+    advanceLocalTime: vi.fn<RecoveryBackend['advanceLocalTime']>(async (_, seconds) => { state.blockTimestamp += seconds }),
+    finalize: vi.fn<RecoveryBackend['finalize']>(async (_, request) => {
+      state.epoch++; state.nonce = 0n; state.owner = request.newOwner
+      state.active = { salt: request.nextSalt, commitment: request.nextCommitment }; state.queued = null
+      return tx
+    }),
+    expire: vi.fn<RecoveryBackend['expire']>(async () => { state.queued = null; return tx }),
+    waitForSuccess: vi.fn<RecoveryBackend['waitForSuccess']>(async hash => hash),
+    activatePolicy: vi.fn(), cancelPolicyChange: vi.fn(), install: vi.fn(), invalidateApprovals: vi.fn(),
+    lookupQueuedRequest: vi.fn(), readOwner: vi.fn(), replacePolicy: vi.fn(), resolveEns: vi.fn(), signApproval: vi.fn(),
+    uninstall: vi.fn(), veto: vi.fn(),
+  } satisfies RecoveryBackend
+  const { result } = renderHook(() => useRecovery(backend))
+  const flow = () => result.current
+  const unlock = () => action(() => flow().unlock(kitText, receipt, vector.password))
+  const prepare = () => action(() => flow().prepare(newOwner, 'a fresh recovery password', 'Pat', 'Please call me.'))
+  const gather = async () => {
+    await unlock()
+    await prepare()
+    await action(() => flow().invite())
+  }
+  const reply = (approval: Approval, id: Hex = digest) => encodeResponseFragment({ ...context, v: 2, digest: id, ...approval })
+  const collect = async () => {
+    await gather()
+    for (const approval of [...approvals].reverse()) await action(() => flow().collect(reply(approval)))
+  }
+  return {state, backend, flow, unlock, prepare, gather, reply, collect}
+}
 
-  it.each([
-    ['missing', ''],
-    ['malformed', '#request=invalid!'],
-    ['another chain', encodeRequestFragment({ ...previousInvitation, chainId: context.chainId + 1 })],
-    ['another account', encodeRequestFragment({ ...previousInvitation, account: recipient, calldest: recipient })],
-    ['another deployment', encodeRequestFragment({ ...previousInvitation, recoveryContract: recipient })],
-    ['a different partial reveal', encodeRequestFragment({ ...previousInvitation, partialReveal: zeroHash })],
-    ['a stale nonce', encodeRequestFragment(previousInvitation)],
-  ])('rejects an older kit invitation (%s)', async (scenario, input) => {
-    const { state, result, openOlderKit } = fixture()
-    await openOlderKit()
-    if (scenario === 'a stale nonce') state.nonce += 1n
-    await act(async () => { expect(await result.current.restoreInvitation(input)).toBe(false) })
-    expect(result.current.error).toBeTruthy()
-    expect(result.current.needsInvitation).toBe(true)
-    expect(result.current.unlocked).toBeNull()
-    expect(result.current.request).toBeNull()
-    expect(executeHash).not.toHaveBeenCalled()
-  })
+it('checks independent receipt, manifest and active epoch before private key derivation', async () => {
+  const { backend, state, flow } = setup()
+  const other = serializeLocator({ ...locator, kitDigest: tx })
+  await action(() => flow().unlock(kitText, other, vector.password), false)
+  expect(backend.verifyDeployment).not.toHaveBeenCalled()
+  state.epoch++
+  await action(() => flow().unlock(envelope, receipt, vector.password), false)
+  expect(backend.verifyDeployment).toHaveBeenCalledWith(context, manifestDigest)
+  expect(restoreKit).not.toHaveBeenCalled()
+  state.epoch--
+  backend.verifyDeployment.mockRejectedValueOnce(new Error('Wrong runtime'))
+  await action(() => flow().unlock(envelope, receipt, vector.password), false)
+  expect(flow().open).toBeNull()
+  expect(restoreKit).not.toHaveBeenCalled()
+  await action(() => flow().unlock(envelope, receipt, vector.password))
+  expect(flow().open?.restored.root).toBe(vector.root)
+})
 
-  it('requires unlocking an older kit again after closing it while waiting for an invitation', async () => {
-    const { result, openOlderKit } = fixture()
-    await openOlderKit()
-    act(() => result.current.reset())
-    await act(async () => { expect(await result.current.restoreInvitation(encodeRequestFragment(previousInvitation))).toBe(false) })
-    expect(result.current.needsInvitation).toBe(false)
-    expect(result.current.unlocked).toBeNull()
-    expect(executeHash).not.toHaveBeenCalled()
-  })
+it('requires proof of new-owner control and a verified successor before invitation creation', async () => {
+  const { flow, backend, unlock, state } = setup()
+  await unlock()
+  await action(() => flow().prepare(state.owner, 'new password', '', ''), false)
+  expect(createSuccessorKit).not.toHaveBeenCalled()
+  backend.confirmNewOwner.mockRejectedValueOnce(new Error('Wallet declined'))
+  await action(() => flow().prepare(newOwner, 'new password', '', ''), false)
+  expect(flow().prepared).toBeNull()
+  expect(flow().book).toBeNull()
+  await action(() => flow().invite(), false)
+  await action(() => flow().prepare(newOwner, 'new password', '', ''))
+  expect(createSuccessorKit).toHaveBeenCalledWith('new password', { ...context, epoch: epoch + 1n, manifestDigest }, flow().open!.restored)
+  const successor = parseKit(flow().prepared!.kitText)
+  expect(successor.locator.commitment).toBe(nextPolicy.commitment)
+  expect(flow().book).toBeNull()
+  state.nonce++
+  await action(() => flow().invite(), false)
+  expect(flow().book).toBeNull()
+})
 
-  it('uses a previous invitation to open an older kit and collects fresh approvals for the chosen wallet', async () => {
-    const { result, openOlderKit } = fixture()
-    await openOlderKit()
-    const link = 'https://example.test/guardian' + encodeRequestFragment(previousInvitation)
-    await act(async () => { expect(await result.current.restoreInvitation(link)).toBe(true) })
-    expect(result.current.needsInvitation).toBe(false)
-    expect(decryptKit).toHaveBeenCalledOnce()
-    await act(async () => { expect(await result.current.start(recipient)).toBe(true) })
-    expect(result.current.request?.calldata).toBe(vector.calldata)
-    expect(result.current.request?.partialReveal).toBe(vector.partialReveal)
-    await act(async () => { expect(await result.current.collect(encodeResponseFragment(response))).toBe(true) })
-    expect(result.current.rows[2].status).toBe('signature')
-    expect(executeHash).not.toHaveBeenCalled()
-  })
+it('rejects replies for another digest, kind or guardian, and invalid wallet signatures', async () => {
+  const { flow, backend, gather, reply } = setup()
+  await gather()
+  expect(flow().book?.invitations.map(i => [i.signer, i.kind])).toEqual(guardians.map(g => [g.address, g.kind]))
+  await action(() => flow().collect(reply(approvals[0], tx)), false)
+  await action(() => flow().collect(reply({...approvals[0], signer: newOwner})), false)
+  await action(() => flow().collect(reply({...approvals[0], kind: 1})), false)
+  expect(backend.verifyApproval).not.toHaveBeenCalled()
+  backend.verifyApproval.mockRejectedValueOnce(new Error('Invalid contract signature'))
+  await action(() => flow().collect(reply(approvals[1])), false)
+  expect(flow().replies).toEqual({})
+})
 
-  it('rejects an unusable destination before creating any invitation', async () => {
-    const { result } = fixture()
-    await act(async () => { expect(await result.current.unlock('encrypted fixture', 'a private password')).toBe(true) })
-    for (const invalid of [zeroAddress, context.account, context.recoveryContract, vector.guardians[1].address]) {
-      await act(async () => { expect(await result.current.start(invalid)).toBe(false) })
-      expect(result.current.request).toBeNull()
-      expect(result.current.rows).toEqual([])
-    }
-  })
+it('rechecks deployment, consent and weight before proving, then checks state again before sending', async () => {
+  const { flow, backend, collect, state } = setup()
+  await collect()
+  const [index] = Object.keys(flow().replies)
+  act(() => flow().select(Number(index), false))
+  await action(() => flow().schedule(), false)
+  expect(proveRecovery).not.toHaveBeenCalled()
+  act(() => flow().select(Number(index), true))
+  backend.verifyDeployment.mockRejectedValueOnce(new Error('Verifier changed'))
+  await action(() => flow().schedule(), false)
+  backend.verifyApproval.mockRejectedValueOnce(new Error('Wallet no longer approves'))
+  await action(() => flow().schedule(), false)
+  expect(proveRecovery).not.toHaveBeenCalled()
+  vi.mocked(proveRecovery).mockImplementationOnce(async () => { state.nonce++; return proof })
+  await action(() => flow().schedule(), false)
+  expect(backend.schedule).not.toHaveBeenCalled()
+  expect(flow().book).toBeTruthy()
+})
 
-  it('sends each friend a separate, roster-free request and discards old responses after a destination change', async () => {
-    const storage = vi.spyOn(Storage.prototype, 'setItem')
-    const push = vi.spyOn(history, 'pushState')
-    const replace = vi.spyOn(history, 'replaceState')
-    const { result, start, backend } = fixture()
-    await start()
-    expect(storage).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
-    expect(replace).not.toHaveBeenCalled()
-    expect(location.href).not.toContain('a private password')
-    const invitations = result.current.rows.map(({ invitation }) =>
-      decodeRequestFragment(new URL(invitation, window.location.origin).hash, context.chainId))
-    expect(invitations.map(r => r.suggestedSigner)).toEqual([
-      getAddress(vector.guardians[0].address), getAddress(vector.guardians[1].address), 'carol.eth',
-    ])
-    for (const req of invitations) {
-      expect(req.partialReveal).toBe(vector.partialReveal)
-      expect(req.calldata).toBe(vector.calldata)
-      for (const key of ['guardians', 'weights', 'merkleRoot', 'executeHash', 'password']) expect(req).not.toHaveProperty(key)
-    }
-    const link = encodeResponseFragment(response)
-    await act(async () => { expect(await result.current.collect(link)).toBe(true) })
-    act(() => result.current.editDestination())
-    await act(async () => { expect(await result.current.start(getAddress(vector.guardians[0].address))).toBe(true) })
-    await act(async () => { expect(await result.current.collect(link)).toBe(false) })
-    expect(result.current.rows.every(row => row.status === 'waiting')).toBe(true)
-    expect(backend.approvePreSigned).not.toHaveBeenCalled()
-  })
+it('sorts signed replies, proves the shared limbs, drops private data and finalizes after the delay', async () => {
+  const { backend, flow, collect, state } = setup()
+  await collect()
+  await action(() => flow().schedule())
+  expect(proveRecovery).toHaveBeenCalledWith(expect.objectContaining({ limbs: vector.publicInputsDecimal }), manifestDigest,
+    expect.any(Function), expect.any(AbortSignal), context.chainId)
+  const witness = vi.mocked(proveRecovery).mock.calls[0][0]
+  expect(witness.key.every(byte => byte === 0)).toBe(true)
+  expect(witness.count).toBe(0)
+  expect(witness.rows.every(row => row.blind.every(byte => byte === 0))).toBe(true)
+  const scheduled = flow().scheduled!
+  expect(backend.schedule).toHaveBeenCalledWith(context, scheduled.request, approvals, vector.tag, proof)
+  expect(scheduled.digest).toBe(digest)
+  expect(flow().open).toBeNull()
+  expect(flow().book).toBeNull()
+  expect(flow().replies).toEqual({})
+  expect(decodeFinalizeFragment(location.hash)).toEqual({v: 2, chainId: context.chainId, module: context.module, request: scheduled.request})
+  await action(() => flow().complete(), false)
+  expect(backend.finalize).not.toHaveBeenCalled()
+  await action(() => flow().advance())
+  expect(backend.advanceLocalTime).toHaveBeenCalledWith(context, state.delay)
+  backend.finalize.mockRejectedValueOnce(new Error('Host reverted'))
+  await action(() => flow().complete(), false)
+  expect(state.queued?.digest).toBe(digest)
+  await action(() => flow().complete())
+  expect(flow().state).toMatchObject({ owner: newOwner, epoch: epoch + 1n, nonce: 0n, active: nextPolicy, queued: null })
+})
 
-  it('checks the backend before counting a supplied signature', async () => {
-    const { result, start, backend } = fixture()
-    await start()
-    await act(async () => {
-      expect(await result.current.collect(encodeResponseFragment({ ...response, signature: '0x0000' }))).toBe(false)
-    })
-    expect(backend.verifyPreSigned).toHaveBeenCalledOnce()
-    expect(result.current.rows[2].status).toBe('waiting')
-    expect(backend.execute).not.toHaveBeenCalled()
-  })
+it('retries an ambiguous scheduling receipt without re-proving or resending', async () => {
+  const { backend, flow, collect } = setup()
+  await collect()
+  backend.waitForSuccess.mockRejectedValueOnce(new Error('RPC unavailable'))
+  await action(() => flow().schedule(), false)
+  expect(flow().confirming).toBe(true)
+  await action(() => flow().schedule())
+  expect(backend.schedule).toHaveBeenCalledOnce()
+  expect(proveRecovery).toHaveBeenCalledOnce()
+  expect(backend.waitForSuccess).toHaveBeenCalledTimes(2)
+})
 
-  it('does not count an onchain response until that friend actually approved the request', async () => {
-    const { result, start } = fixture()
-    await start()
-    const link = encodeResponseFragment({
-      ...context, v: 1, method: 'onchain', txHash: approveTx,
-      signer: response.signer, ensNode: response.ensNode, approveHash: response.approveHash,
-    })
-    await act(async () => { expect(await result.current.collect(link)).toBe(false) })
-    expect(result.current.rows[2].status).toBe('waiting')
-  })
-
-  it('checks the active commitment again before relaying or executing', async () => {
-    const { backend, state, result, start } = fixture()
-    await start()
-    await act(async () => { expect(await result.current.collect(encodeResponseFragment(response))).toBe(true) })
-    state.active = null
-    await act(async () => { expect(await result.current.execute()).toBe(false) })
-    expect(backend.execute).not.toHaveBeenCalled()
-    expect(backend.approvePreSigned).not.toHaveBeenCalled()
-  })
-
-  it('waits for signature receipts before deriving the opening and rejects a mismatched secret before execute', async () => {
-    vi.mocked(derivePrivateHash).mockResolvedValueOnce(toHex(7, { size: 32 }))
-    const { backend, state, result, start } = fixture()
-    await start()
-    expect(result.current.request?.partialReveal).toBe(vector.partialReveal)
-    await act(async () => { expect(await result.current.collect(encodeResponseFragment(response))).toBe(true) })
-    expect(result.current.rows.filter(row => row.selected).map(row => row.status)).toEqual(['onchain', 'signature'])
-    expect(executeHash).not.toHaveBeenCalled()
-
-    backend.readState.mockImplementation(async () => {
-      expect(executeHash).not.toHaveBeenCalled()
-      return state
-    })
-    backend.approvePreSigned.mockImplementationOnce(async () => {
-      expect(executeHash).not.toHaveBeenCalled()
-      return approveTx
-    })
-    const confirm = backend.waitForSuccess.getMockImplementation()!
-    backend.waitForSuccess.mockImplementationOnce(async tx => {
-      expect(executeHash).not.toHaveBeenCalled()
-      return confirm(tx)
-    })
-    await act(async () => { expect(await result.current.execute()).toBe(false) })
-    expect(result.current.error).toMatch(/kit/i)
-    expect(backend.approvePreSigned).toHaveBeenCalledOnce()
-    expect(backend.waitForSuccess).toHaveBeenCalledWith(approveTx)
-    expect(executeHash).toHaveBeenCalledOnce()
-    expect(backend.execute).not.toHaveBeenCalled()
-  })
-
-  it('resumes the existing final transaction after a temporary receipt lookup failure', async () => {
-    const { backend, recorded, result, start } = fixture()
-    recorded.add(response.approveHash)
-    await start()
-    await waitFor(() => expect(result.current.rows[2].status).toBe('onchain'))
-    const confirm = backend.waitForSuccess.getMockImplementation()!
-    backend.waitForSuccess.mockImplementationOnce(async hash => {
-      await confirm(hash) // The chain mined it before the RPC connection failed.
-      throw new Error('Network unavailable.')
-    })
-    await act(async () => { expect(await result.current.execute()).toBe(false) })
-    expect(backend.execute).toHaveBeenCalledOnce()
-    await act(async () => { await result.current.refresh() })
-    expect(result.current.rows.every(row => row.status === 'waiting')).toBe(true)
-    expect(result.current.awaitingExecution).toBe(true)
-    await act(async () => { expect(await result.current.execute()).toBe(true) })
-    expect(backend.execute).toHaveBeenCalledOnce()
-    expect(backend.waitForSuccess).toHaveBeenCalledTimes(2)
-    expect(backend.approvePreSigned).not.toHaveBeenCalled()
-  })
-
-  it('retries after a mined signature relay and submits the exact ordered proof for the selected friends', async () => {
-    const { result, start, backend } = fixture()
-    await start()
-    await act(async () => {
-      expect(await result.current.collect(encodeResponseFragment(response))).toBe(true)
-    })
-    expect(result.current.rows[2].status).toBe('signature')
-    expect(executeHash).not.toHaveBeenCalled()
-    act(() => result.current.select(2, false))
-    await act(async () => { expect(await result.current.execute()).toBe(false) })
-    expect(backend.approvePreSigned).not.toHaveBeenCalled()
-    act(() => result.current.select(2, true))
-    backend.execute.mockRejectedValueOnce(new Error('Wallet rejected the execution.'))
-    await act(async () => { expect(await result.current.execute()).toBe(false) })
-    expect(backend.approvePreSigned).toHaveBeenCalledOnce()
-    expect(backend.waitForSuccess).toHaveBeenCalledWith(approveTx)
-    await act(async () => { expect(await result.current.execute()).toBe(true) })
-    expect(backend.approvePreSigned).toHaveBeenCalledOnce()
-    expect(backend.waitForSuccess).toHaveBeenCalledWith(executeTx)
-    expect(backend.execute).toHaveBeenLastCalledWith(expect.objectContaining(context), {
-      executeHash: vector.executeHash, merkleRoot: vector.merkleRoot, calldata: vector.calldata,
-      guardians: [vector.guardians[0], carol].map(g => ({ leafHash: g.leafHash, weight: BigInt(g.weight) })),
-      proofs: vector.multiproof.proofs, indexes: vector.multiproof.indexes.map(BigInt),
-    })
-    expect(result.current.finished).toBe(true)
-  })
+it('allows permissionless expiry only after the last execution second', async () => {
+  const { backend, flow, collect, state } = setup()
+  await collect()
+  await action(() => flow().schedule())
+  state.blockTimestamp = state.queued!.executeUntil
+  await action(() => flow().complete(true), false)
+  expect(backend.expire).not.toHaveBeenCalled()
+  state.blockTimestamp++
+  await action(() => flow().complete(), false)
+  await action(() => flow().complete(true))
+  expect(backend.expire).toHaveBeenCalledWith(context, digest)
+  expect(flow().state).toMatchObject({ epoch, owner: state.owner, active: policy, queued: null })
 })

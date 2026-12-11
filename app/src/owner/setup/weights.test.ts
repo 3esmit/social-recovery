@@ -1,33 +1,16 @@
 import { expect, it } from 'vitest'
-import { formatPoints, minimumFriends, POINT } from '../../core/weights'
-import { summarizeWeights, weightFromPoints } from './weights'
+import { summarizeWeights } from './weights'
 
-it('converts whole and fractional points to exact uint256 weights', () => {
-  expect(weightFromPoints('50')).toBe(50n * POINT)
-  expect(weightFromPoints('0.000000000000000001')).toBe(1n)
-  expect(formatPoints(weightFromPoints('12.5000'))).toBe('12.5')
-  for (const bad of ['0', '-1', '1e20', '0.0000000000000000001', '9'.repeat(60)]) {
-    expect(() => weightFromPoints(bad)).toThrow()
-  }
+it('distinguishes interchangeable approvals from unequal weights at a user-selected threshold', () => {
+  expect(summarizeWeights([1, 1, 1], 2)).toMatchObject({ minimum: 2, total: 3, reachable: true, description: 'Any 2 of these 3 friends can approve a recovery.' })
+  expect(summarizeWeights([4, 2, 1], 5).description).toMatch(/At least 2 friends/)
+  expect(summarizeWeights([1, 3], 4).description).toMatch(/All 2 friends/)
+  expect(summarizeWeights([4], 5).reachable).toBe(false)
+  expect(summarizeWeights([4], 0).reachable).toBe(false)
 })
 
-it('identifies interchangeable sets and enough points exactly at threshold', () => {
-  const summary = summarizeWeights([50n, 50n, 50n].map(p => p * POINT))
-  expect(summary).toMatchObject({ minimum: 2, total: 150n * POINT, any: true, reachable: true })
-  expect(summary.description).toContain('Any 2 of these 3')
-})
-
-it('distinguishes the smallest weighted set from any set of the same size', () => {
-  const summary = summarizeWeights([80n, 30n, 20n].map(p => p * POINT))
-  expect(summary).toMatchObject({ minimum: 2, any: false, reachable: true })
-  expect(summary.description).toMatch(/At least 2/)
-  expect(minimumFriends([20n, 100n, 50n], 51n)).toBe(1)
-  expect(minimumFriends([], 0n)).toBe(0)
-})
-
-it('flags a missing quorum and recognizes when every friend is required', () => {
-  expect(summarizeWeights([99n * POINT])).toMatchObject({ minimum: null, reachable: false })
-  expect(summarizeWeights(new Array<bigint>(10).fill(10n * POINT)).description).toMatch(/All 10/)
-  const nearThreshold = 100n * POINT / 257n
-  expect(summarizeWeights(new Array<bigint>(257).fill(nearThreshold + 1n)).reachable).toBe(false)
+it('requires the threshold to fit within the sixteen largest weights', () => {
+  const weights = Array<number>(18).fill(1)
+  expect(summarizeWeights(weights, 17)).toMatchObject({ reachable: false, total: 18 })
+  expect(summarizeWeights(weights, 16).minimum).toBe(16)
 })

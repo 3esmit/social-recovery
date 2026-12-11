@@ -14,7 +14,7 @@ At execution, the requester supplies the per-recovery reveal, the root, and a Me
 
 ### Stage 4 (in progress) — migrating to the new EIP
 
-*Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The current demo and its tests exercise ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
+*Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The local demo uses the successor module. The stage 3 browser scenarios and screenshots still describe ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
 
 The successor includes a Noir recovery circuit and a generated UltraHonk verifier compiled with Solidity 0.8.30. Foundry tests exercise genuine proofs for one and sixteen signers and a second recovery using the successor kit. [EIP conformance matrix](docs/eip/conformance.md) · [Proof tools, artifacts and reproduction commands](circuits/recovery/README.md)
 
@@ -47,7 +47,7 @@ The Stage 2 revision delays activation of new policies, keeps the active policy 
 | [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
 | [test/](test/) | Recovery lifecycle, signature, multiproof, and fuzz tests | Available |
 | [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
-| [app/](app/) | Owner and guardian screens for Stage 1, wallet adapters and shared encoding tests | Available |
+| [app/](app/) | Owner and guardian screens, wallet adapters, local prover and shared encoding tests | Available |
 
 ## Toolchain
 
@@ -75,7 +75,7 @@ npm --prefix app ci
 ./scripts/dev-local.sh
 ```
 
-Open [the demo at localhost:5173](http://localhost:5173). The launcher starts a disposable Anvil chain on port 8545, deploys the ERC-2429 singleton and demo account, writes `app/public/deployments/31337.json`, and starts Vite. Ctrl-C stops the demo. Restarting it creates a fresh chain. The demo wallet uses publicly known test keys. Use disposable data on this local chain.
+Open [the demo at localhost:5173](http://localhost:5173). The launcher starts a disposable Anvil chain on port 8545, deploys the generated verifier, adapter, recovery module and ERC-7579 demo account, writes `app/public/deployments/31337.json`, and starts Vite. Ctrl-C stops the demo. Restarting it creates a fresh chain. The demo wallet uses publicly known test keys. Use disposable data on this local chain.
 
 | Demo wallet | Role |
 | --- | --- |
@@ -85,14 +85,17 @@ Open [the demo at localhost:5173](http://localhost:5173). The launcher starts a 
 | Anvil #3 | Friend enrolled as `carol.eth` |
 | Anvil #4 | New owner after recovery |
 
-1. From **Your account**, choose **Protect my account**. Open **Connect wallet** and select Anvil #0 under **Demo wallet (local test chain only)**. Add the three friends above with 50 points each. Any two can approve a recovery. Confirm the setup, download the encrypted kit and confirm you saved it.
-2. Open **Recover my account**, unlock the kit and switch the demo wallet to Anvil #4. Choose **My connected wallet** as the new owner. Send each friend their own invitation. Keep the tab open while collecting replies. You can switch between the owner and guardian pages and change demo wallets in that tab. **Check protection** shows the active setup and any change waiting for activation.
-3. On **A friend asked me to help**, paste an invitation and select that friend's demo wallet. Confirm the request with the requester. An onchain approval appears in the owner's view automatically. A signed reply must be sent back and checked there.
-4. Select approvals worth at least 100 points and choose **Recover now**. The app checks the confirmed owner change. Set up new protection and save its kit after a successful recovery.
+1. Connect Anvil #0 and choose **Protect my account**. For a two-of-three setup, give each friend one vote and require two. Save the encrypted kit and separate receipt. After the one-day delay, activate protection on the status page. The local demo lets you advance the Anvil clock.
+2. Open **Recover my account** with both backups and the password. Connect Anvil #4 as the new owner. Save the tested successor kit and receipt before inviting friends.
+3. Each friend opens their own link, checks the request with you, signs with the enrolled wallet and sends back a reply. Collect enough votes, prepare the proof locally and schedule recovery. After the delay, any wallet can finalize within the seven-day window.
 
-The demo reuses the Stage 1 ENS and account mocks. Owner setup and cancellation go through the account's authenticated forwarding methods. The UI uses a backend interface for reads, signature checks and transactions. To point the app at another compatible Stage 1 deployment, set `VITE_RECOVERY_CHAIN_ID`, `VITE_RECOVERY_RPC_URL` and `VITE_RECOVERY_CONTRACT` when building. `VITE_RECOVERY_NETWORK_NAME` and the default smart account `VITE_RECOVERY_ACCOUNT` are optional. A static host must serve `index.html` for direct visits to `/owner/*` and `/guardian`.
+For the successor backend smoke test, start a fresh demo and run `node scripts/smr-smoke.mjs` in a second terminal. It creates an enrollment, generates a genuine proof and checks the new owner onchain.
 
-## End-to-end tests
+Use a desktop browser with several GiB of free memory for proving. The first run needs a 32 MiB public proving parameter file. Vite serves the worker and its verified assets from the app origin. A static host also needs HTTPS and the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. [Prover measurements](circuits/recovery/benchmarks.md)
+
+## Historical stage 3 end-to-end tests
+
+These tests and screenshots use the ERC-2429 demo at revision `de560df`. The successor browser scenarios are scheduled for stage 4, step 6.
 
 **Browser.** Stop any running demo first so ports 5173 and 8545 are free. Install Chromium once, then run the test from the repository root. Playwright starts a fresh deployment, opens separate owner and guardian sessions, and verifies the new owner onchain. The test saves six screenshots in [app/e2e/screenshots](app/e2e/screenshots/).
 
@@ -112,7 +115,7 @@ npm --prefix app run e2e
 node scripts/e2e-recover.mjs
 ```
 
-## Kit and guardian links
+## Historical ERC-2429 kits and guardian links
 
 **Password and kit.** ERC-2429 leaves secret derivation to clients. This client derives 32 bytes of secret data from the NFC-normalized password and a random 16-byte salt using Argon2id (64 MiB, three iterations, one lane by default). Import enforces at least 19 MiB and two iterations. The contract sees the commitment at setup and its execution opening at recovery. It never receives the password. The encrypted kit preserves the address book, weights, nonce and derivation settings. AES-256-GCM uses a separately salted, domain-separated key. Keep the kit somewhere accessible after device loss. An exported kit permits offline password guessing.
 
@@ -128,7 +131,7 @@ forge test --match-path test/legacy/UiVectors.t.sol
 npm --prefix app test
 ```
 
-After a contract ABI change, run `forge build` followed by `npm --prefix app run generate:abi`. The app imports the generated ABI from its ERC-2429 backend.
+To refresh the legacy ABI, run `forge build` followed by `npm --prefix app run legacy:generate:abi`. The current app uses the SMR ABI generated by `npm --prefix app run generate:abi`.
 
 ## Roadmap
 

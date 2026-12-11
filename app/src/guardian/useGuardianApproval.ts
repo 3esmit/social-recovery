@@ -1,133 +1,130 @@
 import { useEffect, useRef, useState } from 'react'
-import { isAddress, zeroHash, type Address, type Hex } from 'viem'
-import { TransactionNotAppliedError, type RecoveryBackend } from '../backends/types'
-import type { ApprovalRequest, ApprovalResponse } from '../core/payloads'
+import { isAddressEqual, type Address, type Hex } from 'viem'
+import type { RecoveryBackend, RecoveryState } from '../backends/types'
+import { recoveryDigest } from '../core/smr/model'
+import { encodeResponseFragment, type ApprovalResponse, type Invitation } from '../core/smr/payloads'
 
 interface GuardianSession {
   backend: RecoveryBackend | null
   walletAddress: Address | null
   walletChainId: number | null
   canWrite: boolean
-  signDigest?: (digest: Hex) => Promise<Hex>
 }
 
-class IdentityError extends Error {}
-type Method = ApprovalResponse['method']
-type OnchainReply = Extract<ApprovalResponse, { method: 'onchain' }>
+function stateProblem(invitation: Invitation, state: RecoveryState): string {
+  const request = invitation.request
+  if (!state.installed || !state.active) return 'Recovery protection is inactive. Ask your friend to check their account.'
+  if (state.queued) return 'A recovery is already waiting. Ask your friend to check its status.'
+  if (state.epoch !== request.epoch || state.nonce !== request.nonce) {
+    return 'The account has moved on from this request. Ask your friend for a fresh invitation.'
+  }
+  if (state.blockTimestamp > request.validUntil) return 'This invitation has expired. Ask your friend for a new one.'
+  if (isAddressEqual(state.owner, request.newOwner) || isAddressEqual(request.account, request.newOwner) ||
+      isAddressEqual(invitation.module, request.newOwner)) {
+    return 'This destination cannot become the new owner. Ask your friend to check the destination wallet.'
+  }
+  if (request.nextCommitment.toLowerCase() === state.active.commitment.toLowerCase() ||
+      request.nextSalt.toLowerCase() === state.active.salt.toLowerCase()) {
+    return 'This request reuses the current protection. Ask your friend to prepare a fresh recovery kit.'
+  }
+  return ''
+}
 
-export function useGuardianApproval(request: ApprovalRequest, unknownCall: boolean, session: GuardianSession) {
-  const { backend, walletAddress, walletChainId, canWrite, signDigest } = session
-  const suggestedName = request.suggestedSigner && !isAddress(request.suggestedSigner) ? request.suggestedSigner : ''
-  const [useEns, setUseEns] = useState(Boolean(suggestedName))
-  const [ensName, setEnsName] = useState(suggestedName)
-  const [confirmedNode, setConfirmedNode] = useState<Hex | null>(null)
-  const [contactChecked, setContactChecked] = useState(false)
-  const [acceptUnknown, setAcceptUnknown] = useState(false)
+export function useGuardianApproval(invitation: Invitation, session: GuardianSession) {
+  const { walletAddress, walletChainId, backend, canWrite } = session
+  const [confirmed, setConfirmed] = useState(false)
+  const [signature, setSignature] = useState('')
+  const [refreshCount, setRefreshCount] = useState(0)
+  const [read, setRead] = useState<{ delay?: number; problem: string }>()
   const [progress, setProgress] = useState('')
   const [problem, setProblem] = useState('')
   const [response, setResponse] = useState<ApprovalResponse | null>(null)
-  const [submitted, setSubmitted] = useState<OnchainReply | null>(null)
   const busy = useRef(false)
-  const mounted = useRef(true)
+  const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const identityOK = !useEns || Boolean(confirmedNode)
-  const ready = Boolean(backend && walletAddress && canWrite && request.chainId === walletChainId &&
-    identityOK && contactChecked && (!unknownCall || acceptUnknown) && !progress && !response)
 
-  function selectIdentity(byName: boolean) {
-    setUseEns(byName)
-    setConfirmedNode(null)
-    setProblem('')
-  }
-
-  function editName(name: string) {
-    setEnsName(name)
-    setConfirmedNode(null)
-    setProblem('')
-  }
-
-  async function resolveIdentity() {
-    if (!backend || !walletAddress || !backend.capabilities.supportsEns) {
-      throw new IdentityError('Connect a wallet on the requested network to confirm your ENS name.')
-    }
-    const { node, address } = await backend.resolveEns(ensName.trim())
-    if (!address || address.toLowerCase() !== walletAddress.toLowerCase() || node === zeroHash) {
-      throw new IdentityError('This ENS name does not resolve to your connected wallet. Check the name or connect its wallet.')
-    }
-    return node
-  }
-
-  async function checkName() {
-    if (busy.current || !canWrite || walletChainId !== request.chainId) return
-    busy.current = true
-    setConfirmedNode(null)
-    setProblem('')
-    setProgress('Checking your ENS name…')
-    try {
-      setConfirmedNode(await resolveIdentity())
-    } catch (cause) {
-      setProblem(cause instanceof IdentityError ? cause.message : 'Your ENS name could not be verified. Check the spelling and try again.')
-    } finally {
-      busy.current = false
-      setProgress('')
-    }
-  }
-
-  async function approve(method: Method) {
-    if (!ready || busy.current || !backend || !walletAddress ||
-        (method === 'signature' && (submitted || !signDigest || !backend.capabilities.supportsOffchainSignature))) return
-    busy.current = true
-    setProblem('')
-    setProgress('Preparing your approval…')
-    let receipt = submitted
-    const confirm = async (sent: OnchainReply) => {
-      setProgress('Waiting for the network to confirm your approval…')
-      const txHash = await backend.waitForSuccess(sent.txHash)
-      setResponse({ ...sent, txHash })
-      setSubmitted(null)
-    }
-    try {
-      if (receipt) {
-        await confirm(receipt)
-        return
+  useEffect(() => {
+    if (!backend || response) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    async function check(client: RecoveryBackend) {
+      try {
+        const state = await client.readState(invitation.request.account)
+        if (active) setRead({ delay: state.delay, problem: stateProblem(invitation, state) })
+      } catch {
+        if (active) setRead({ problem: 'The account could not be checked. Check the network connection and refresh.' })
       }
-      const ensNode = useEns ? await resolveIdentity() : zeroHash
-      if (useEns && ensNode !== confirmedNode) throw new IdentityError('Your ENS record changed. Confirm the name again.')
-      const identity = { signer: walletAddress, ensNode }
-      const { approveHash, signingHash } = await backend.signingPayload(request, identity)
-      // The keyed review unmounts on a request, wallet or network change.
+      if (active) timer = setTimeout(() => { void check(client) }, 10_000)
+    }
+    void check(backend)
+    return () => { active = false; clearTimeout(timer) }
+  }, [backend, invitation, refreshCount, response])
+
+  const signingWalletMatches = Boolean(walletAddress && isAddressEqual(walletAddress, invitation.signer))
+  const ready = Boolean(backend && confirmed && read && !read.problem && !progress && !response)
+  const matchingConnection = canWrite && walletChainId === invitation.chainId
+  // An ERC-1271 approval may be assembled outside the connected wallet. It is always
+  // verified against the enrolled contract, including when pasted by a different account.
+  const canImport = ready && invitation.kind === 1 && (!walletAddress || matchingConnection)
+  const canSign = ready && matchingConnection && signingWalletMatches
+
+  async function approve(imported: boolean) {
+    if (!backend || busy.current || !(imported ? canImport : canSign)) return
+    busy.current = true
+    setProblem('')
+    setProgress('Checking the account…')
+    const { request, signer, kind, chainId, module } = invitation
+    const context = { chainId, module, account: request.account }
+    try {
+      const state = await backend.readState(request.account)
       if (!mounted.current) return
-      const common = {
-        v: 1 as const, chainId: request.chainId, recoveryContract: request.recoveryContract,
-        account: request.account, approveHash, ...identity,
-      }
-      setProgress('Confirm the approval in your wallet…')
-      if (method === 'signature' && signDigest) {
-        const signature = await signDigest(signingHash)
-        const signed = { ...common, method, signature }
-        await backend.verifyPreSigned(request, signed)
-        setResponse(signed)
+      const issue = stateProblem(invitation, state)
+      setRead({ delay: state.delay, problem: issue })
+      if (issue) return
+      let signed: Hex
+      if (imported) {
+        const input = signature.trim()
+        if (input.length > 8192 || !/^0x(?:[a-fA-F0-9]{2})*$/u.test(input)) {
+          setProblem('The wallet signature is incomplete or too large. Copy the signature bytes again from your smart wallet.')
+          return
+        }
+        signed = input as Hex
       } else {
-        const hash = await backend.approve(request, identity)
-        receipt = { ...common, method: 'onchain', txHash: hash }
-        setSubmitted(receipt)
-        await confirm(receipt)
+        setProgress('Review the recovery request in your wallet…')
+        signed = await backend.signApproval(context, request)
       }
-    } catch (cause) {
-      if (cause instanceof IdentityError) setConfirmedNode(null)
-      if (cause instanceof TransactionNotAppliedError) setSubmitted(null)
-      setProblem(cause instanceof IdentityError || cause instanceof TransactionNotAppliedError ? cause.message : receipt ?
-        'Your approval was sent. Check its confirmation again when the network is available.' :
-        'Your approval could not be confirmed. Check your wallet activity and network before trying again.')
+      if (!mounted.current) return
+      setProgress('Checking your signature…')
+      const approval = { kind, signer, signature: signed }
+      await backend.verifyApproval(context, request, approval)
+      if (!mounted.current) return
+      const latest = await backend.readState(request.account)
+      if (!mounted.current) return
+      const changed = stateProblem(invitation, latest)
+      setRead({ delay: latest.delay, problem: changed })
+      if (changed) return
+      const reply: ApprovalResponse = {
+        v: 2, ...context, digest: recoveryDigest(chainId, module, request), ...approval,
+      }
+      // Reject responses larger than the portable fragment before opening the share screen.
+      encodeResponseFragment(reply)
+      setResponse(reply)
+      setSignature('')
+    } catch {
+      if (mounted.current) setProblem(imported
+        ? 'The enrolled smart wallet did not confirm this signature. Check the signing data and complete the wallet’s approval process, then try again.'
+        : 'Your signature could not be confirmed. Check the wallet, network and signing request, then try again.')
     } finally {
       busy.current = false
-      setProgress('')
+      if (mounted.current) setProgress('')
     }
   }
 
-  return { useEns, selectIdentity, ensName, editName, checkName, confirmedNode,
-    contactChecked, setContactChecked, acceptUnknown, setAcceptUnknown, ready, approve, progress, problem, response, submitted }
+  return {
+    confirmed, setConfirmed, signature, setSignature, canImport, canSign, signingWalletMatches,
+    approve, progress, problem, response, read, refresh: () => setRefreshCount(n => n + 1),
+  }
 }
