@@ -39,7 +39,7 @@ A preinstalled ERC-7579 executor enforces the delay and changes the owner throug
 | [docs/notes/](docs/notes/) | Research, prior art, and design decisions | Available |
 | [docs/reference/](docs/reference/) | Original ERC-2429 text, successor draft interfaces, Python recovery kit and test vectors | Available |
 | [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
-| [test/](test/) | Recovery fixtures and one end-to-end smoke test | Full suite planned for stage 1b |
+| [test/](test/) | Recovery lifecycle, signature, multiproof, and fuzz tests | Available |
 | [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
 | `ui/` | Owner and guardian interfaces | Planned for stage 3 |
 
@@ -47,7 +47,7 @@ A preinstalled ERC-7579 executor enforces the delay and changes the owner throug
 
 Stage 1 targets Solidity **0.9.0**, published as a stable release on 2026-12-08. [Solidity release announcement](https://www.soliditylang.org/blog/2026/12/08/solidity-0.9.0-release-announcement/)
 
-Install `foundryup` using the Foundry installation guide, then run `foundryup` in a new shell to install Forge. From the repository root, build the contracts, run the smoke test, and check formatting. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
+Install `foundryup` using the Foundry installation guide, then run `foundryup` in a new shell to install Forge. Clone with `git clone --recursive https://github.com/3esmit/social-recovery.git`. For an existing checkout, run `git submodule update --init` from the repository root. This initializes forge-std, a git submodule pinned at `0f3a88a`. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
 
 ```sh
 forge build
@@ -55,12 +55,14 @@ forge test -vv
 forge fmt --check
 ```
 
+Run `forge snapshot --check` to compare test gas usage with the [gas snapshot](.gas-snapshot).
+
 ## Roadmap
 
 | Stage | Status | Deliverable |
 | --- | --- | --- |
 | 0 | Done | Set up the repository, collect references, and document the project. |
-| 1 | In progress | Implement ERC-2429 and test the recovery flow with Foundry. |
+| 1 | Implemented | Implement ERC-2429 and test the recovery flow with Foundry. |
 | 2 | Planned | Revise the successor EIP draft using lessons from the implementation. |
 | 3 | Planned | Build a GUI where owners set a password, choose guardians, and request recovery. Guardians receive and approve requests in their own view. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
@@ -74,4 +76,4 @@ forge fmt --check
 
 ## License
 
-Project code and documentation use [CC0-1.0](LICENSE). The vendored forge-std test library is available under [MIT](lib/forge-std/LICENSE-MIT) or [Apache-2.0](lib/forge-std/LICENSE-APACHE).
+Project code and documentation use [CC0-1.0](LICENSE). The forge-std submodule is available under [MIT](lib/forge-std/LICENSE-MIT) or [Apache-2.0](lib/forge-std/LICENSE-APACHE).

@@ -47,6 +47,6 @@ Before calling the account, the singleton increments `nonce[calldest]` and clear
 
 The six external methods and four events retain the EIP interface. The singleton also exposes `THRESHOLD`, its immutable ENS registry, and the `active`, `pending`, `nonce`, `used`, and `approved` getters. Both configuration getters return `(publicHash, setupDelay, timestamp)`. Custom errors report failed protocol checks. [Interface](../src/interfaces/IERC2429.sol)
 
-Stage 1a uses Solidity `0.9.0+commit.e1c1dafd`, with the optimizer enabled. The test dependency is a vendored copy of forge-std at commit `0f3a88a`, installed with `forge install --no-git`. The smoke test imports its unmodified `Vm.sol`. [Foundry configuration](../foundry.toml) · [Pinned forge-std source](https://github.com/foundry-rs/forge-std/tree/0f3a88a9538104c733032f353a1b29d91efc727d)
+Stage 1 uses Solidity `0.9.0+commit.e1c1dafd` with the optimizer enabled. The forge-std test library is a git submodule pinned at `0f3a88a`. Initialize it with `git submodule update --init` before running the suite. [Foundry configuration](../foundry.toml) · [Pinned forge-std source](https://github.com/foundry-rs/forge-std/tree/0f3a88a9538104c733032f353a1b29d91efc727d)
 
 The EIP leaves singleton deployment bytecode unspecified. Stage 1a supplies a locally deployable contract whose constructor takes the target chain's ENS registry. Password entry, recovery URLs, and delivery of requests belong to the client.
