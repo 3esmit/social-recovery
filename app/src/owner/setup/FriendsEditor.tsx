@@ -105,7 +105,7 @@ export function FriendsEditor({ backend, networkName, friends, onChange, thresho
     </fieldset>
     {friends.length > 0 && <ul aria-label="Your recovery friends" className="friend-list">
       {friends.map((friend, i) => <li key={friend.address}>
-        <strong>{friend.label || `Friend ${i + 1}`}</strong><AddressChip address={friend.address} /><span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span>
+        <strong>{friend.label || `Friend ${i + 1}`}</strong>{' '}<AddressChip address={friend.address} /><span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span>
         <button type="button" className="secondary" aria-label={`Remove ${friend.label || 'friend ' + (i + 1)}`}
           onClick={() => { onChange(friends.filter((_, index) => i !== index)); edit() }}>Remove</button>
       </li>)}

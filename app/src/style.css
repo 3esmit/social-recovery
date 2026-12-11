@@ -148,7 +148,6 @@ summary { cursor: pointer; color: var(--forest); font-weight: 650; }
 .flow-page :is(.notice,.summary,.approval-progress) { background: #e7efe3; color: #244c33; padding: .85rem 1rem; border-radius: .65rem; }
 .requester-note { padding: 1rem; border-left: .2rem solid #8fa088; background: #f0f2e9; border-radius: .4rem; }
 .requester-note p { white-space: pre-wrap; }
-.call-warning { padding: .75rem; border: 1px solid #be796c; border-radius: .5rem; color: #772c20; background: #fbeddf; }
 .flow-page .check { margin-block: .9rem; }
 .strength { display: flex; align-items: center; gap: .65rem; color: var(--muted); font-size: .9rem; }
 .strength meter { max-width: 8rem; }
@@ -180,6 +179,13 @@ progress, meter { width: 100%; height: .65rem; accent-color: var(--forest); }
   font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .86em;
 }
 .address-chip .copy-button { min-height: 1.8rem; min-width: 1.8rem; padding: .2rem; }
+.address-chip:has(.address-label) { flex-wrap: wrap; max-width: 100%; font-family: inherit; }
+.address-chip .address-label {
+  gap: .3rem; min-height: 1.8rem; padding: .1rem .45rem;
+  color: var(--forest); background: var(--sage); border-color: var(--edge);
+}
+.address-chip .address-label:hover { color: var(--ink); border-color: var(--forest); }
+.address-details { white-space: normal; overflow-wrap: anywhere; }
 .copy-button { font-family: "DM Sans", "Inter", system-ui, sans-serif; font-size: .91rem; }
 .copy-fallback { display: block; white-space: normal; }
 .sr-only {

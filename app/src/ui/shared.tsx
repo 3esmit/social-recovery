@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { useDemoAddressName } from '../session/AppSession'
 
 export function shortAddress(address: string) {
   return address.slice(0, 6) + '…' + address.slice(-4)
@@ -32,8 +33,17 @@ export function CopyButton({ value, label, testId, compact = false }: {
 }
 
 export function AddressChip({ address }: { address: string }) {
-  return <span className="address-chip"><span>{shortAddress(address)}</span>
-    <CopyButton compact label={'Copy address ' + shortAddress(address)} value={address}/></span>
+  const name = useDemoAddressName(address)
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  return <span className="address-chip">
+    {name ? <button type="button" className="address-label" aria-label={'Technical details for ' + name}
+      aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {name}<span aria-hidden="true">{expanded ? '▴' : '▾'}</span>
+    </button> : <span>{shortAddress(address)}</span>}
+    <CopyButton compact label={'Copy address ' + (name ?? shortAddress(address))} value={address}/>
+    {name && <span id={id} className="address-details" hidden={!expanded}>Technical details <code>{address}</code></span>}
+  </span>
 }
 
 export function Stepper({ steps, current }: { steps: readonly string[]; current: number }) {

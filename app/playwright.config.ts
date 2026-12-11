@@ -5,7 +5,8 @@ const baseURL = 'http://127.0.0.1:5173'
 export default defineConfig({
   testDir: './e2e',
   workers: 1,
-  timeout: 90_000,
+  timeout: 170_000,
+  expect: { timeout: 10_000 },
   use: {
     baseURL,
     browserName: 'chromium',

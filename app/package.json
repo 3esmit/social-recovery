@@ -12,9 +12,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "generate:abi": "node scripts/generate-smr-abi.mjs",
-    "generate:vectors": "python3 -B ../docs/reference/smr_ui_vectors.py",
-    "legacy:generate:abi": "node scripts/generate-abi.mjs",
-    "legacy:generate:vectors": "python3 ../scripts/generate-ui-vectors.py"
+    "generate:vectors": "python3 -B ../docs/reference/smr_ui_vectors.py"
   },
   "dependencies": {
     "@aztec-foundation/bb.js": "6.1.0",

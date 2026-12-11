@@ -36,6 +36,17 @@ export function useAppSession(): AppSession {
   return value
 }
 
+/** These names come from the local deployment and Anvil, independently of the invitation or kit. */
+export function useDemoAddressName(address: string): string | undefined {
+  const session = useContext(Context)
+  if (!session?.backend?.canAdvanceLocalTime || !session.demoAccounts.length || session.chainId !== localChainId ||
+      (session.walletChainId !== null && session.walletChainId !== localChainId)) return
+  const value = address.toLowerCase()
+  if (value === session.account?.toLowerCase()) return 'Demo smart account'
+  if (value === session.backend.deployment.module.toLowerCase()) return 'Recovery module'
+  return session.demoAccounts.find(wallet => wallet.address.toLowerCase() === value)?.label
+}
+
 export function AppSessionProvider({ children }: { children: ReactNode }) {
   const [deployment, setDeployment] = useState<DeploymentConnection>()
   const [deploymentError, setDeploymentError] = useState('')

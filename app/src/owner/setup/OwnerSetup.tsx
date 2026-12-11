@@ -58,7 +58,7 @@ export function OwnerSetup({ active = true, onBackupPendingChange }: SetupProps 
     {step === 2 && account && state && <>
       <p>Protect <AddressChip address={account} /> on {session.networkName} with your password and these friends.</p>
       <ul className="friend-list" aria-label="Friends in this setup">{friends.map((friend, i) =>
-        <li key={friend.address}><strong>{friend.label || `Friend ${i + 1}`}</strong><AddressChip address={friend.address} />
+        <li key={friend.address}><strong>{friend.label || `Friend ${i + 1}`}</strong>{' '}<AddressChip address={friend.address} />
           <span>{walletKind(friend.kind)} · {friend.weight} {friend.weight === 1 ? 'point' : 'points'}</span></li>)}</ul>
       <p>{threshold} {threshold === 1 ? 'point is' : 'points are'} needed. {weights.description}</p>
       <p>After you propose this protection, it can be activated in {state.delay % 86400 === 0

@@ -1,103 +1,82 @@
 # Password-gated social recovery for smart accounts
 
-Lose your signing key? Ask your friends. This project brings the familiar “forgot password?” flow to smart accounts. You choose friends as guardians by wallet address or ENS name and give each a weight. To recover your own account, you need a normal password and enough wallet approvals to meet the threshold. Each guardian receives a private request and can approve without knowing who else you chose. Recovery never requires publishing the full address book. Control returns to a new key you hold, with no beneficiary or inheritance trigger.
+If you lose the wallet key that controls your smart account, you can recover it with your password, an encrypted recovery kit and help from friends you chose in advance. Each friend uses their own wallet to approve the same new owner. A proof shows that the friends who signed have enough voting weight. Their invitations contain only their own details, and friends can help without paying gas. [Secret Multisig Account Recovery specification](docs/eip/eip-secret-recovery.md)
 
 **Unaudited prototype. Do not use with real funds.**
 
-## Architecture
+## How recovery works
 
-### Stage 1 — ERC-2429 Secret Multisig Recovery
+| Step | What happens |
+| --- | --- |
+| Protect | The owner assigns weights to 1–64 friends and chooses a threshold reachable by at most 16 of them. An ENS name is resolved once and the owner confirms the address and wallet type. The app places the guardians in a private 64-slot SHA-256 Merkle tree. The ERC-7579 module records a proposed commitment and salt. Anyone can activate it after the deployment’s delay. |
+| Prepare | On a replacement device, the requester unlocks the kit and checks it against the account’s active policy. They prove control of the proposed new wallet, then save a tested **successor kit and separate receipt** before inviting friends. |
+| Approve | Each friend checks the account, network, new owner and deadline and signs an EIP-712 request that also names the next policy. The module accepts Ethereum signing keys and ERC-1271 contract wallets. The requester collects replies privately. |
+| Schedule | A local Noir prover shows knowledge of the password-derived key and a sufficiently weighted quorum. A relayer submits the signatures and proof together. The immutable module checks them, consumes the request nonce and starts the waiting period. |
+| Finalize | The current owner can veto a queued recovery. Once the delay passes, anyone can finalize during a seven-day window. The account rotates its owner and activates the signed successor policy in one transaction. If the account hook fails, the request stays queued for retry. Anyone can clear an expired request. |
 
-The Solidity singleton implements the original ERC-2429 recovery flow. The owner commits to a secret hash and the Merkle root of a weighted guardian address book. After losing a key, the owner gives selected guardians a partial reveal derived from the secret. Guardians approve a specific call, either directly or by signing a message that someone else can relay. Approvals support ERC-1271 contract signers. [Implementation notes](docs/erc2429-implementation.md)
+An enrollment or policy replacement has its own waiting period. During replacement the active policy still works. The current owner can invalidate outstanding signatures before scheduling. [Executor module](src/SecretMultisigRecovery.sol) · [Demo account and owner hook](src/demo/SMRDemoAccount.sol) · [Lifecycle tests](docs/eip/conformance.md)
 
-At execution, the requester supplies the per-recovery reveal, the root, and a Merkle multiproof for the approving entries. The contract checks their combined weight against the threshold and executes the approved call. The owner must configure recovery again after use. The original ERC-2429 proposal was closed without merging. [Deviations from ERC-2429](docs/erc2429-implementation.md#deviations-from-erc-2429) · [Security considerations](docs/erc2429-implementation.md#security-considerations)
+## Run the local demo
 
-### Stage 4 (in progress) — migrating to the new EIP
-
-*Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The local demo uses the successor module. The stage 3 browser scenarios and screenshots still describe ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
-
-The successor includes a Noir recovery circuit and a generated UltraHonk verifier compiled with Solidity 0.8.30. Foundry tests exercise genuine proofs for one and sixteen signers and a second recovery using the successor kit. [EIP conformance matrix](docs/eip/conformance.md) · [Proof tools, artifacts and reproduction commands](circuits/recovery/README.md)
-
-In the draft, Argon2id derives a secret from the password and the owner keeps an encrypted recovery kit containing the weighted Merkle address book. If the owner chooses a guardian by ENS name, enrollment pins the resolved wallet address. Each approving guardian signs an EIP-712 request naming the new owner and the next recovery policy. Logos Messaging is an optional transport for encrypted, one-to-one invitations and replies.
-
-```text
-Password + encrypted kit -> Restore address book -> Ask selected friends to sign
-                                                             |
-Wallet signatures + proof of secret and weight <-------------+
-  |
-  v
-Schedule recovery onchain
-  |-- Current owner cancels -> Request ends
-  `-- Delay passes -> Anyone can finalize and rotate owner and policy together
-```
-
-The zero-knowledge (ZK) proof shows that the requester knows the password-derived secret and that the signing guardians have enough combined weight. The module checks their wallet signatures onchain. Submitted signer addresses are public, so if every guardian signs, every address is visible. Individual weights, the threshold, Merkle paths, and the identities of guardians who abstain stay out of the request.
-
-A preinstalled ERC-7579 executor enforces the delay and changes the owner through a compatible ERC-4337 account's recovery hook. An externally owned account can use the same flow by installing a compatible EIP-7702 delegate and enrolling before key loss. Recovery changes the delegate-managed owner. The original account key can still send transactions or replace the delegate.
-
-The Stage 2 revision delays activation of new policies, keeps the active policy usable during a proposed replacement, and binds guardian approvals to its epoch. [Review findings](docs/eip/REVIEW-stage2.md) · [Draft changelog](docs/eip/CHANGES.md)
-
-## Repository layout
-
-| Path | Contents | Availability |
-| --- | --- | --- |
-| [docs/eip/](docs/eip/) | Canonical Stage 4 specification and revision history | Available |
-| [docs/notes/](docs/notes/) | Research, prior art, and design decisions | Available |
-| [docs/reference/](docs/reference/) | Original ERC-2429 text, successor draft interfaces, Python recovery kit and test vectors | Available |
-| [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
-| [test/](test/) | Recovery lifecycle, signature, multiproof, and fuzz tests | Available |
-| [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
-| [app/](app/) | Owner and guardian screens, wallet adapters, local prover and shared encoding tests | Available |
-
-## Toolchain
-
-Stage 1 uses Solidity **0.9.0** (`e1c1dafd`), released on 2026-12-08. Foundry targets the Prague EVM. The recovery guard uses EIP-1153 transient storage. [Foundry configuration](foundry.toml) · [Solidity release announcement](https://www.soliditylang.org/blog/2026/12/08/solidity-0.9.0-release-announcement/)
-
-Install Forge with `foundryup`. Clone recursively to initialize forge-std, a git submodule pinned at `0f3a88a`. For an existing checkout, run `git submodule update --init` from the repository root. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
+Install Foundry with `foundryup` and use npm with Node.js 22.22.2+ on the 22.x line, 24.15.0+ on the 24.x line, or 26+. Clone recursively for forge-std, pinned at `0f3a88a`. In an existing checkout run `git submodule update --init`. [Foundry installation](https://www.getfoundry.sh/introduction/installation/)
 
 ```sh
 git clone --recursive https://github.com/3esmit/social-recovery.git
 cd social-recovery
-forge build
-forge test -vv
-forge fmt --check
-forge snapshot --check
-```
-
-Stage 1 has 67 tests across nine suites, including three fuzz properties and a stateful recovery invariant. The shared browser vector adds a 68th Foundry test. Run `forge snapshot` to regenerate the [gas snapshot](.gas-snapshot) after an intentional change.
-
-## Local browser demo
-
-Install Foundry (`forge`, `cast`, `anvil`), Node.js and npm. The locked app dependencies support Node.js 22 from 22.22.2, Node.js 24 from 24.15.0, and Node.js 26 or later. Run these commands from the repository root.
-
-```sh
 npm --prefix app ci
 ./scripts/dev-local.sh
 ```
 
-Open [the demo at localhost:5173](http://localhost:5173). The launcher starts a disposable Anvil chain on port 8545, deploys the generated verifier, adapter, recovery module and ERC-7579 demo account, writes `app/public/deployments/31337.json`, and starts Vite. Ctrl-C stops the demo. Restarting it creates a fresh chain. The demo wallet uses publicly known test keys. Use disposable data on this local chain.
+Open the app at [localhost:5173](http://localhost:5173). The launcher starts a fresh Anvil chain at `127.0.0.1:8545` (chain ID 31337), deploys the generated verifier, adapter, module, demo account and local ENS, then starts Vite. Ctrl-C stops the services. Restarting the launcher resets the chain. Use the **Demo wallet (local test chain only)** selector to switch between the public Anvil identities. [Deployment script](script/DeploySMR.s.sol)
 
-| Demo wallet | Role |
-| --- | --- |
-| Anvil #0 | Original owner of the demo smart account |
-| Anvil #1 | Friend enrolled as `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` |
-| Anvil #2 | Friend enrolled as `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
-| Anvil #3 | Friend enrolled as `carol.eth` |
-| Anvil #4 | New owner after recovery |
+| Demo wallet | Role | Enter when choosing friends |
+| --- | --- | --- |
+| Anvil #0 | Original account owner | |
+| Anvil #1 | Alice | `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` |
+| Anvil #2 | Bob | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
+| Anvil #3 | Carol | `carol.eth` |
+| Anvil #4 | New owner | |
 
-1. Connect Anvil #0 and choose **Protect my account**. For a two-of-three setup, give each friend one vote and require two. Save the encrypted kit and separate receipt. After the one-day delay, activate protection on the status page. The local demo lets you advance the Anvil clock.
-2. Open **Recover my account** with both backups and the password. Connect Anvil #4 as the new owner. Save the tested successor kit and receipt before inviting friends.
-3. Each friend opens their own link, checks the request with you, signs with the enrolled wallet and sends back a reply. Collect enough votes, prepare the proof locally and schedule recovery. After the delay, any wallet can finalize within the seven-day window.
+1. As #0, open **Protect my account**. Give Alice, Bob and Carol 50 points each and require 100. Download the encrypted kit and its receipt, confirm you saved both, and install protection. In **Check protection**, advance the local clock by the one-day delay and activate the policy.
+2. Switch to #4 and open **Recover my account**. Import both files and enter the password. Confirm the new wallet, then save the next kit and its receipt. Keep the requester tab open while collecting replies.
+3. Send one invitation to Alice and another to Carol. Open each in its own browser session, select the invited wallet, check the requested destination with the requester and sign. Return both response links to the requester.
+4. With 100 points, prepare the proof and schedule. Advance the local clock again and finalize. The status page now shows #4 as owner at epoch 2. Open the successor kit in a fresh session to verify the new backup.
 
-For the successor backend smoke test, start a fresh demo and run `node scripts/smr-smoke.mjs` in a second terminal. It creates an enrollment, generates a genuine proof and checks the new owner onchain.
+![The owner checks three friends and their weights before saving the recovery kit.](app/e2e/screenshots/protect-review.png)
 
-Use a desktop browser with several GiB of free memory for proving. The first run needs a 32 MiB public proving parameter file. Vite serves the worker and its verified assets from the app origin. A static host also needs HTTPS and the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. [Prover measurements](circuits/recovery/benchmarks.md)
+![A guardian reviews the proposed owner, network and deadline before signing.](app/e2e/screenshots/guardian-approve.png)
 
-## Historical stage 3 end-to-end tests
+![The requester collects replies from the selected friends before scheduling.](app/e2e/screenshots/recover-progress.png)
 
-These tests and screenshots use the ERC-2429 demo at revision `de560df`. The successor browser scenarios are scheduled for stage 4, step 6.
+Other screens show the [landing page](app/e2e/screenshots/landing.png), [protection status](app/e2e/screenshots/status.png), [local proof generation](app/e2e/screenshots/proving.png), [queued recovery](app/e2e/screenshots/queued.png) and [completed recovery](app/e2e/screenshots/recovery-success.png).
 
-**Browser.** Stop any running demo first so ports 5173 and 8545 are free. Install Chromium once, then run the test from the repository root. Playwright starts a fresh deployment, opens separate owner and guardian sessions, and verifies the new owner onchain. The test saves six screenshots in [app/e2e/screenshots](app/e2e/screenshots/).
+## Build and test
+
+Foundry targets Prague. The module, host and adapter use Solidity 0.9.0 (`e1c1dafd`, released 2026-12-08). The generated verifier uses Solidity 0.8.30. The native proof bootstrap supports Linux x86-64 and installs pinned Noir 1.0.0 and Barretenberg 6.1.0 into the ignored `.tools/` directory. The demo uses the checked-in circuit and verifier. [Foundry configuration](foundry.toml) · [Proof build requirements](circuits/recovery/README.md#build-and-test)
+
+Run these commands from the repository root after `npm --prefix app ci`. The rebuild regenerates the verifier and key from the circuit source. The two vector comparisons check the EIP example and the shared Python/Solidity/TypeScript fixture. Both require Python 3, the system libargon2 runtime and the `pycryptodomex` package. On Debian/Ubuntu the system packages are `libargon2-1` and `python3-venv`.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install pycryptodomex
+./scripts/zk-tools.sh
+./scripts/zk-build.sh
+./scripts/zk-manifest.py --check
+.tools/bin/nargo --program-dir circuits/recovery test --deny-warnings
+forge build
+forge test -vv
+forge fmt --check
+forge snapshot --check
+python -B docs/reference/vectors.py | diff -u docs/reference/vectors.json -
+python -B docs/reference/smr_ui_vectors.py | diff -u test/vectors/smr-ui.json -
+npm --prefix app run typecheck
+npm --prefix app run lint
+npm --prefix app test
+npm --prefix app run build
+```
+
+**Browser end to end.** Stop any running demo so ports 5173 and 8545 are free. Playwright starts its own fresh deployment, runs the real Web Worker prover, checks the owner and epoch onchain and reopens the successor kit in a fresh context. Set `SMR_UPDATE_SCREENSHOTS=1` on the test command to refresh the PNGs in `app/e2e/screenshots/`. [Browser scenario](app/e2e/recover.spec.ts)
 
 ```sh
 export PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers
@@ -105,43 +84,49 @@ export PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers
 npm --prefix app run e2e
 ```
 
-![The guardian reviews the requested change of owner and confirms it with their friend.](app/e2e/screenshots/guardian-approve.png)
-
-![The owner tracks friends’ approvals against the 100 points needed to recover.](app/e2e/screenshots/recover-progress.png)
-
-**Viem.** Start `./scripts/dev-local.sh` on a fresh chain. Once deployment finishes, run the following command from the repository root in a second terminal. It sets up the demo account from Anvil #0, combines a direct approval from #1 with a relayed signature from `carol.eth` (#3), and checks that control passed to #4. To repeat the test, restart the launcher first.
+**Viem and Node end to end.** Start `./scripts/dev-local.sh` again and leave the freshly deployed account untouched. In a second terminal at the repository root, run the following command. It exercises the app backend, two typed signatures, local WASM proving, both delays, owner readback and successor restoration. Restart the demo before repeating. [Node scenario](app/scripts/e2e-recover.ts)
 
 ```sh
 node scripts/e2e-recover.mjs
 ```
 
-## Historical ERC-2429 kits and guardian links
+## Proof cost and deployment
 
-**Password and kit.** ERC-2429 leaves secret derivation to clients. This client derives 32 bytes of secret data from the NFC-normalized password and a random 16-byte salt using Argon2id (64 MiB, three iterations, one lane by default). Import enforces at least 19 MiB and two iterations. The contract sees the commitment at setup and its execution opening at recovery. It never receives the password. The encrypted kit preserves the address book, weights, nonce and derivation settings. AES-256-GCM uses a separately salted, domain-separated key. Keep the kit somewhere accessible after device loss. An exported kit permits offline password guessing.
+The fixed circuit uses 1,025,936 Barretenberg rows and produces a 10,304-byte UltraHonk proof on BN254. The module supplies ten public 128-bit limbs. On a Ryzen 9 9950X with 24 logical CPUs available, native proving **and verification** took 4.03 s for both one and sixteen approvals. Desktop Chromium with eight WASM threads spent **7.94–8.74 s proving** after initialization. Peak renderer memory was **1,973–2,057 MiB**. Allow several GiB of free memory. First use also downloads the 32 MiB public SRS prefix and the local proving software. [Benchmark methodology and reproduction](circuits/recovery/benchmarks.md)
 
-Kits created by the setup screen also save the partial reveal inside the encrypted file. This lets the recovery screen check the active commitment and invite friends before deriving the execution opening. For an older kit without this field, paste a guardian invitation from the same enrollment when prompted. If you have no such invitation and still control the account, set up protection again and save the new kit.
+With two approvals (one ERC-1271), the measured generated verifier used **773,293 gas** and the complete scheduling transaction used **1,073,549 gas** including calldata. The deployed verifier embeds the key. Before proving, the app checks the deployment manifest against the enrollment receipt and authenticates the onchain code and public proving assets. [Verifier manifest](circuits/recovery/manifest.json) · [Gas measurements](circuits/recovery/benchmarks.md#evm-costs)
 
-**Guardian links.** Requests and responses use versioned URL fragments. The fragment stays out of the HTTP request, but anyone with the link can read its fields. A request identifies the destination and exact calldata. It omits the address book, weights and secret opening. Injected wallets approve onchain. The local demo wallet can also sign the exact ERC-2429 digest for relaying. Ordinary wallet message signing adds a prefix that changes that digest.
+Vite sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` for development and preview. A static deployment needs HTTPS, both headers, same-origin proof assets, its deployment metadata and an `index.html` fallback for app routes. For a remote RPC, configure `VITE_RECOVERY_CHAIN_ID`, `VITE_RECOVERY_RPC_URL` and the independently trusted `VITE_SMR_MANIFEST_SHA256` at build time. The supplied host integration targets the demo account. [Deployment loader](app/src/local-deployment.ts)
 
-**Shared vectors.** Both Foundry and Vitest read the same [ERC-2429 fixture](test/vectors/erc2429-ui.json). To regenerate it with Python 3 and Foundry's `cast`, then check both implementations, run the following from the repository root. The fixed secret and signing key in this fixture are public test data.
+## Security and privacy
 
-```sh
-python3 scripts/generate-ui-vectors.py
-forge test --match-path test/legacy/UiVectors.t.sol
-npm --prefix app test
-```
+- **Keep the kit and receipt accessible after device loss.** The client uses NFC-normalized input and Argon2id with 64 MiB, three iterations and four lanes. Domain-separated keys protect the SMR1 backup with ChaCha20-Poly1305 and open the policy commitment. A copied encrypted kit permits offline password guesses. Losing the password, kit or a sufficient quorum can prevent recovery.
+- **Check the request with your friend.** Confirm the account, network and new owner through a channel you already trust. Invitations and replies travel in URL fragments. Anyone who has a link can read it. The submitted batch publicly identifies every participating wallet and its signature. Individual weights, threshold and Merkle paths stay private. Repeated recoveries can reveal more of the roster.
+- **Key theft remains dangerous.** A holder of the current owner key can move funds, veto a request or uninstall the module. The integration rotates the authority managed by the host. Other validators, allowances or an EIP-7702 account’s original key can retain authority. The proof witness and password stay on the requester’s device. [Security considerations](docs/eip/eip-secret-recovery.md#security-considerations)
 
-To refresh the legacy ABI, run `forge build` followed by `npm --prefix app run legacy:generate:abi`. The current app uses the SMR ABI generated by `npm --prefix app run generate:abi`.
+## Project status
 
-## Roadmap
-
-| Stage | Status | Deliverable |
+| Stage | Status | Delivered |
 | --- | --- | --- |
-| 0 | Done | Set up the repository, collect references, and document the project. |
-| 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
-| 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
-| 3 | Done | Owner and guardian screens for ERC-2429, with Chromium and viem end-to-end recovery tests on Anvil. |
-| 4 | In progress | Adopt the new EIP, then migrate the contracts, proof system, tests, UI and demo. [Migration plan](docs/stage4-plan.md) |
+| 0 | Done | Repository, research and reference collection |
+| 1 | Done | ERC-2429 contracts and Foundry tests |
+| 2 | Done | Successor specification, implementation review and reference encodings |
+| 3 | Done | Owner and guardian screens for ERC-2429 |
+| 4 | Done | SMR executor, Noir circuit, generated verifier, conformance tests, browser app and end-to-end demo |
+
+The last ERC-2429 demo is available at `de560df`. Its kits and signatures use an incompatible protocol. The current owner must enroll a fresh policy to use SMR. [Historical checkout](https://github.com/3esmit/social-recovery/tree/de560df03b7b5ebd759834aa613fa8a18103d317) · [ERC-2429 implementation notes](docs/erc2429-implementation.md) · [Migration record](docs/stage4-plan.md#status)
+
+## Repository guide
+
+| Directory | Contents |
+| --- | --- |
+| [docs/eip](docs/eip/) | Canonical draft, review, changelog and conformance matrix |
+| [src](src/) | Executor module, account interfaces, demo host and verifier |
+| [circuits/recovery](circuits/recovery/) | Noir statement, compiled artifact, verification key, manifest and benchmarks |
+| [app](app/) | React screens, viem backend, kit and proof worker |
+| [test](test/) | Foundry lifecycle tests, genuine proof fixtures and shared UI vector |
+| [docs/reference](docs/reference/) | Independent Python vectors, SMR1 reference and original ERC-2429 proposal |
+| [docs/notes](docs/notes/) | Design research and prior art |
 
 ## References
 
