@@ -51,9 +51,9 @@ function FriendApproval({ row, index, busy, onSelect }: {
   return (
     <li className="friend-row" data-testid={`friend-approval-${index}`}>
       <div>
-        <strong>{name}</strong>
+        <strong>{name}</strong>{' '}
         {guardian.kind === 'address' && <AddressChip address={guardian.address} />}
-        {guardian.kind === 'ens' && guardian.ensName && guardian.ensName !== name && <span> {guardian.ensName}</span>}
+        {guardian.kind === 'ens' && guardian.ensName && guardian.ensName !== name && <span>{guardian.ensName}</span>}
         {guardian.kind === 'ens' && !guardian.ensName && <p>ENS guardian. Ask this friend to choose their ENS name when they approve.</p>}
         <p>{points} {points === '1' ? 'point' : 'points'} · {statusLabels[status]}</p>
       </div>

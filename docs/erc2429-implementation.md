@@ -1,4 +1,6 @@
-# ERC-2429 implementation notes
+# Legacy ERC-2429 implementation notes
+
+These notes describe the contract and demo used in Stages 1–3. Stage 4 follows the [Secret Multisig Account Recovery specification](eip/eip-secret-recovery.md).
 
 Stage 1 implements the closed **Secret Multisig Recovery** proposal. An account registers a one-use commitment with the singleton. Later, anyone can submit the opening and enough guardian approvals to execute a specific call on that account. The account defines what that call does. [Archived proposal](reference/eip-2429-original.md) · [Historical Status contract](https://github.com/status-im/account-contracts/blob/5fe8d7679e54349699469d055e3d96e4b220e50e/contracts/account/MultisigRecovery.sol) · [Ethereum Magicians discussion](https://ethereum-magicians.org/t/social-recovery-using-address-book-merkle-proofs/3790)
 

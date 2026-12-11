@@ -12,9 +12,11 @@ The Solidity singleton implements the original ERC-2429 recovery flow. The owner
 
 At execution, the requester supplies the per-recovery reveal, the root, and a Merkle multiproof for the approving entries. The contract checks their combined weight against the threshold and executes the approved call. The owner must configure recovery again after use. The original ERC-2429 proposal was closed without merging. [Deviations from ERC-2429](docs/erc2429-implementation.md#deviations-from-erc-2429) · [Security considerations](docs/erc2429-implementation.md#security-considerations)
 
-### Successor draft — zero-knowledge recovery
+### Stage 4 (in progress) — migrating to the new EIP
 
-In the draft, Argon2id derives a secret from the password and the owner keeps an encrypted recovery kit containing the weighted Merkle address book. If the owner chooses a guardian by ENS name, enrollment pins the resolved wallet address. Each approving guardian signs an EIP-712 request naming the new owner and the next recovery policy. Logos Messaging is an optional transport for encrypted, one-to-one invitations and replies. [Successor draft](docs/eip-draft/eip-secret-recovery.md)
+*Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The current demo and its tests exercise ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
+
+In the draft, Argon2id derives a secret from the password and the owner keeps an encrypted recovery kit containing the weighted Merkle address book. If the owner chooses a guardian by ENS name, enrollment pins the resolved wallet address. Each approving guardian signs an EIP-712 request naming the new owner and the next recovery policy. Logos Messaging is an optional transport for encrypted, one-to-one invitations and replies.
 
 ```text
 Password + encrypted kit -> Restore address book -> Ask selected friends to sign
@@ -31,13 +33,13 @@ The zero-knowledge (ZK) proof shows that the requester knows the password-derive
 
 A preinstalled ERC-7579 executor enforces the delay and changes the owner through a compatible ERC-4337 account's recovery hook. An externally owned account can use the same flow by installing a compatible EIP-7702 delegate and enrolling before key loss. Recovery changes the delegate-managed owner. The original account key can still send transactions or replace the delegate.
 
-The Stage 2 revision delays activation of new policies, keeps the active policy usable during a proposed replacement, and binds guardian approvals to its epoch. [Review findings](docs/eip-draft/REVIEW-stage2.md) · [Draft changelog](docs/eip-draft/CHANGES.md)
+The Stage 2 revision delays activation of new policies, keeps the active policy usable during a proposed replacement, and binds guardian approvals to its epoch. [Review findings](docs/eip/REVIEW-stage2.md) · [Draft changelog](docs/eip/CHANGES.md)
 
 ## Repository layout
 
 | Path | Contents | Availability |
 | --- | --- | --- |
-| [docs/eip-draft/](docs/eip-draft/) | Successor EIP draft | Available |
+| [docs/eip/](docs/eip/) | Canonical Stage 4 specification and revision history | Available |
 | [docs/notes/](docs/notes/) | Research, prior art, and design decisions | Available |
 | [docs/reference/](docs/reference/) | Original ERC-2429 text, successor draft interfaces, Python recovery kit and test vectors | Available |
 | [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
@@ -134,7 +136,7 @@ After a contract ABI change, run `forge build` followed by `npm --prefix app run
 | 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
 | 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
 | 3 | Done | Owner and guardian screens for ERC-2429, with Chromium and viem end-to-end recovery tests on Anvil. |
-| 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
+| 4 | In progress | Adopt the new EIP, then migrate the contracts, proof system, tests, UI and demo. [Migration plan](docs/stage4-plan.md) |
 
 ## References
 

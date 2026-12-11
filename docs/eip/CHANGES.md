@@ -1,5 +1,9 @@
 # Successor draft changelog
 
+## 2026-12-11 — Stage 4 adoption
+
+Moved the [specification](eip-secret-recovery.md), this changelog and the [Stage 2 review](REVIEW-stage2.md) together under `docs/eip/`. The specification text is byte-for-byte identical to the Stage 3 version. References under `../reference/` still resolve from this directory.
+
 ## 2026-12-11 — stage 2 revision
 
 1. Specified the preimage and length for each of the nine existing SHA-256 tags. Occupied leaves, empty leaves, and internal nodes have separate domains, so their roles can be distinguished without consulting guardian approvals. [Review 1](REVIEW-stage2.md#r1) · [Stage 1 leaf and internal-node encodings](../erc2429-implementation.md#security-considerations)

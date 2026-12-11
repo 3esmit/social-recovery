@@ -20,6 +20,12 @@ const handlers = {
   newOwner: owner, busy: false, canWrite: true,
 } as const
 
+it('separates each friend’s name from their address or ENS name', () => {
+  render(<CollectApprovals {...handlers} rows={[carol, ada]} />)
+  expect(screen.getByTestId('friend-approval-0').textContent).toContain('Carol carol.eth')
+  expect(screen.getByTestId('friend-approval-1').textContent).toContain('Ada 0x2222…2222')
+})
+
 it('counts the extra friends needed and enables recovery only for a selected quorum on the right chain', () => {
   const view = render(<CollectApprovals {...handlers} rows={[carol, ada]} />)
   const recover = screen.getByRole<HTMLButtonElement>('button', { name: 'Recover now' })
