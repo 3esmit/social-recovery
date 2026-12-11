@@ -1,0 +1,29 @@
+:root {
+  font-family: "Inter", system-ui, sans-serif;
+  color: #182b26;
+  background: #f5f6f1;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 46rem; margin: clamp(2rem, 10vh, 8rem) auto; padding: 0 1.5rem; }
+header { border-top: .3rem solid #286657; padding-top: 1.5rem; }
+.protocol { font-family: ui-monospace, monospace; font-weight: 600; }
+h1 { font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1.05; letter-spacing: -.05em; margin: .5rem 0; }
+p, footer { line-height: 1.5; }
+section { margin: 2.5rem 0; padding: 1.5rem; border: 1px solid #bccac0; background: #fff; border-radius: .5rem; }
+h2 { margin: 0 0 1rem; font-size: 1.25rem; }
+.address { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+button { font: inherit; font-weight: 600; padding: .7rem 1rem; color: #fff; background: #245849; border: 1px solid transparent; border-radius: .3rem; cursor: pointer; }
+button:hover { background: #184435; }
+button:focus-visible { outline: .2rem solid #a55119; outline-offset: .2rem; }
+button:disabled { opacity: .65; cursor: wait; }
+fieldset { border: 0; padding: .4rem 0 0; margin: 1.25rem 0 0; }
+legend { padding: 0; }
+fieldset button { margin: .25rem .4rem .25rem 0; color: #234f44; background: #edf3ee; }
+fieldset button:hover { background: #dbe7dc; }
+.error { overflow-wrap: anywhere; color: #882e20; }
+footer { font-size: .9rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1rem; margin-bottom: 0; }
+dd { margin: 0; font-weight: 600; }

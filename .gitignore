@@ -6,6 +6,11 @@ broadcast/
 node_modules/
 dist/
 .next/
+app/public/deployments/
+test-results/
+playwright-report/
+.playwright-browsers/
+*.tsbuildinfo
 # Python
 __pycache__/
 *.pyc

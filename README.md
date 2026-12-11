@@ -43,7 +43,7 @@ The Stage 2 revision delays activation of new policies, keeps the active policy 
 | [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
 | [test/](test/) | Recovery lifecycle, signature, multiproof, and fuzz tests | Available |
 | [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
-| `ui/` | Owner and guardian interfaces | Planned for stage 3 |
+| [app/](app/) | Stage 1 browser client, wallet adapters and shared encoding tests | Stage 3a foundation |
 
 ## Toolchain
 
@@ -60,7 +60,34 @@ forge fmt --check
 forge snapshot --check
 ```
 
-Stage 1 has 67 tests across nine suites, including three fuzz properties and a stateful recovery invariant. Run `forge snapshot` to regenerate the [gas snapshot](.gas-snapshot) after an intentional change.
+Stage 1 has 67 tests across nine suites, including three fuzz properties and a stateful recovery invariant. The shared browser vector adds a 68th Foundry test. Run `forge snapshot` to regenerate the [gas snapshot](.gas-snapshot) after an intentional change.
+
+## Local browser demo
+
+With Foundry and Node.js 24 installed, run these commands from the repository root.
+
+```sh
+npm --prefix app ci
+./scripts/dev-local.sh
+```
+
+The launcher starts a disposable Anvil chain on loopback, deploys the ERC-2429 singleton and demo account, writes `app/public/deployments/31337.json`, and starts Vite. Open the local URL printed by Vite. Ctrl-C stops the demo. Anvil account 0 owns the demo account, and `carol.eth` resolves to Anvil account 3. The development wallet uses publicly known test keys. Use disposable data on this local chain.
+
+The Stage 3a shell connects wallets and reads the local account's recovery state. The owner and guardian screens are planned for Stage 3b. The app uses a backend interface for contract access. The deployment reuses the Stage 1 ENS and account mocks and adds an owner-only cancellation method to the demo account. Owner setup and cancellation go through the account so the singleton stores the configuration under the account's address. Permissionless activation and execution go to the singleton.
+
+**Password and kit.** ERC-2429 leaves secret derivation to clients. This client derives 32 bytes of secret data from the NFC-normalized password and a random 16-byte salt using Argon2id (64 MiB, three iterations, one lane by default). Import enforces at least 19 MiB and two iterations. The contract sees the commitment at setup and its execution opening at recovery. It never receives the password. The encrypted kit preserves the address book, weights, nonce and derivation settings. AES-256-GCM uses a separately salted, domain-separated key. Keep the kit somewhere accessible after device loss. An exported kit permits offline password guessing.
+
+**Guardian links.** Requests and responses use versioned URL fragments. The fragment stays out of the HTTP request, but anyone with the link can read its fields. A request identifies the destination and exact calldata. It omits the address book, weights and secret opening. Injected wallets approve onchain. The local demo wallet can also sign the exact ERC-2429 digest for relaying. Ordinary wallet message signing adds a prefix that changes that digest.
+
+**Shared vectors.** Both Foundry and Vitest read the same [ERC-2429 fixture](test/vectors/erc2429-ui.json). To regenerate it with Python 3 and Foundry's `cast`, then check both implementations, run the following from the repository root. The fixed secret and signing key in this fixture are public test data.
+
+```sh
+python3 scripts/generate-ui-vectors.py
+forge test --match-path test/UiVectors.t.sol
+npm --prefix app test
+```
+
+After a contract ABI change, run `forge build` followed by `npm --prefix app run generate:abi`. The app imports the generated ABI from its ERC-2429 backend.
 
 ## Roadmap
 
@@ -69,7 +96,7 @@ Stage 1 has 67 tests across nine suites, including three fuzz properties and a s
 | 0 | Done | Set up the repository, collect references, and document the project. |
 | 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
 | 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
-| 3 | Planned | Build a GUI where owners set a password, choose guardians, and request recovery. Guardians receive and approve requests in their own view. |
+| 3 | In progress | Build the Stage 1 owner and guardian UI. Stage 3a supplies the app foundation and local demo. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
 
 ## References

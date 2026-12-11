@@ -1,0 +1,67 @@
+{
+  "chainId": 31337,
+  "recoveryContract": "0x0000000000000000000000000000000000002429",
+  "account": "0x1111111111111111111111111111111111111111",
+  "setupNonce": "0",
+  "newOwner": "0x2222222222222222222222222222222222222222",
+  "userSecretData": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "calldata": "0x0cd865ec0000000000000000000000002222222222222222222222222222222222222222",
+  "privateHash": "0x8ae1aa597fa146ebd3aa2ceddf360668dea5e526567e92b0321816a4e895bd2d",
+  "executeHash": "0x6309f778b9faeb65c6d3d1ad1d37d3596fdad8254ee1ed63894b0c2507f638c3",
+  "partialReveal": "0x5d4cde3b2f58735115faa56e642a94a23146d76f5222a6348f362ff669eff4e6",
+  "merkleRoot": "0x7a68b6fdcd7ae7b76a74ef98bd88b823b5a4986d7242b3534319a3d82cc72a8d",
+  "publicHash": "0x28147734a683d307bc09908a20bbb15d1c83afa43e7ec1730c5de03a66e2bf46",
+  "guardians": [
+    {
+      "kind": "address",
+      "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "ensNode": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "weight": "50000000000000000000",
+      "leafHash": "0xd41facb20e43f70c88151d1e9cdd295e351717eda32b2bdf82886a480f2d2414",
+      "treeLeaf": "0xf88ee9cabaa880c2786dd855f32cd02264e461e9e778ce872f9f66344d5cdd90",
+      "approveHash": "0x7fe52103159a7f40a1811d672d4cca5c58289c68e44c1bb7a03a20eb3b9d12cf",
+      "signingHash": "0xbf615c748ba7821b9563f9464ce57cae968e764941739ffcec517be03d0b1599"
+    },
+    {
+      "kind": "address",
+      "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "ensNode": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "weight": "50000000000000000000",
+      "leafHash": "0x0eb9a66db77b2d92a6d5196f27005318dbda77af0f7895e82c2c74ac20375d9c",
+      "treeLeaf": "0x085d94543bec4ca06d783e2f5ab64b8e1acb77b55fca517bc0019fabf5a3d553",
+      "approveHash": "0x653baa60a7e0e1867a3c4db6cb89dd3c633d23c6b0ad637f0c04b852fda33af2",
+      "signingHash": "0x8a428b82cf5cb46cb2e3aa2090a3163d1c7df9ed2ec0988dd70a4c33105ba133"
+    },
+    {
+      "kind": "ens",
+      "address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "ensName": "carol.eth",
+      "ensNode": "0xe3a6b53d6803112ab111b8dd6a02bc89a802451dec3eaec120740e5ed87bd5cb",
+      "weight": "50000000000000000000",
+      "leafHash": "0xbdf8c224513f1aba49b3c03529f6d7b08ddb9db0a269f2b3debbdbd9d18e10c4",
+      "treeLeaf": "0xc10e7073b7751af05743ecc329ad0f1ef970aade256ee16aa26cb9286d0a9795",
+      "approveHash": "0x698461709fceae3b7c2e5d626f454f4a78ccbac69cf2c7ad5589427a3c068c0c",
+      "signingHash": "0x2cd01398e9dce3d2832a7533ba69aa3cbda94cd6ea54c3b45040cc71c01f472a"
+    }
+  ],
+  "multiproof": {
+    "selected": [
+      true,
+      false,
+      true
+    ],
+    "proofs": [
+      "0x085d94543bec4ca06d783e2f5ab64b8e1acb77b55fca517bc0019fabf5a3d553"
+    ],
+    "indexes": [
+      0,
+      2,
+      3,
+      1
+    ]
+  },
+  "signature": {
+    "guardianIndex": 2,
+    "bytes": "0xd6b8c9ed372a6128a7ec43caef2f6187bd3e1c284fc0a6e53306fffa7047f971512d55525e664b6866416dacd7e48f193dcc9e3bc887e57a1c8f10b62abb0fcf1c"
+  }
+}
