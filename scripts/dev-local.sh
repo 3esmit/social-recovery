@@ -51,6 +51,6 @@ fi
 
 mkdir -p app/public/deployments
 forge script script/DeployDemo.s.sol:DeployDemo --rpc-url "$rpc_url" --broadcast --private-key "$anvil_key_0"
-npm --prefix app run dev &
+npm --prefix app run dev -- --port 5173 --strictPort &
 vite_pid=$!
 wait "$vite_pid"

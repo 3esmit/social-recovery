@@ -64,23 +64,51 @@ Stage 1 has 67 tests across nine suites, including three fuzz properties and a s
 
 ## Local browser demo
 
-With Foundry and Node.js 24 installed, run these commands from the repository root.
+Install Foundry (`forge`, `cast`, `anvil`), Node.js and npm. The locked app dependencies support Node.js 22 from 22.22.2, Node.js 24 from 24.15.0, and Node.js 26 or later. Run these commands from the repository root.
 
 ```sh
 npm --prefix app ci
 ./scripts/dev-local.sh
 ```
 
-The launcher starts a disposable Anvil chain on loopback, deploys the ERC-2429 singleton and demo account, writes `app/public/deployments/31337.json`, and starts Vite. Open the local URL printed by Vite. Ctrl-C stops the demo. Anvil account 0 owns the demo account, and `carol.eth` resolves to Anvil account 3. The development wallet uses publicly known test keys. Use disposable data on this local chain.
+Open [the demo at localhost:5173](http://localhost:5173). The launcher starts a disposable Anvil chain on port 8545, deploys the ERC-2429 singleton and demo account, writes `app/public/deployments/31337.json`, and starts Vite. Ctrl-C stops the demo. Restarting it creates a fresh chain. The demo wallet uses publicly known test keys. Use disposable data on this local chain.
 
-To try both roles locally:
+| Demo wallet | Role |
+| --- | --- |
+| Anvil #0 | Original owner of the demo smart account |
+| Anvil #1 | Friend enrolled as `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` |
+| Anvil #2 | Friend enrolled as `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
+| Anvil #3 | Friend enrolled as `carol.eth` |
+| Anvil #4 | New owner after recovery |
 
-1. From **Your account**, choose **Protect my account**. Open **Connect wallet** and select Anvil #0 under **Demo wallet (local test chain only)**. Add friends by wallet address or ENS name, choose their points and confirm the setup. Download the encrypted kit and confirm you saved it.
-2. Open **Recover my account**, unlock the kit and choose Anvil #4 as the new owner. Send each friend their own invitation. Keep the tab open while collecting replies. You can switch between the owner and guardian pages and change demo wallets in that tab. **Check protection** shows the active setup and any change waiting for activation.
+1. From **Your account**, choose **Protect my account**. Open **Connect wallet** and select Anvil #0 under **Demo wallet (local test chain only)**. Add the three friends above with 50 points each. Any two can approve a recovery. Confirm the setup, download the encrypted kit and confirm you saved it.
+2. Open **Recover my account**, unlock the kit and switch the demo wallet to Anvil #4. Choose **My connected wallet** as the new owner. Send each friend their own invitation. Keep the tab open while collecting replies. You can switch between the owner and guardian pages and change demo wallets in that tab. **Check protection** shows the active setup and any change waiting for activation.
 3. On **A friend asked me to help**, paste an invitation and select that friend's demo wallet. Confirm the request with the requester. An onchain approval appears in the owner's view automatically. A signed reply must be sent back and checked there.
 4. Select approvals worth at least 100 points and choose **Recover now**. The app checks the confirmed owner change. Set up new protection and save its kit after a successful recovery.
 
 The demo reuses the Stage 1 ENS and account mocks. Owner setup and cancellation go through the account's authenticated forwarding methods. The UI uses a backend interface for reads, signature checks and transactions. To point the app at another compatible Stage 1 deployment, set `VITE_RECOVERY_CHAIN_ID`, `VITE_RECOVERY_RPC_URL` and `VITE_RECOVERY_CONTRACT` when building. `VITE_RECOVERY_NETWORK_NAME` and the default smart account `VITE_RECOVERY_ACCOUNT` are optional. A static host must serve `index.html` for direct visits to `/owner/*` and `/guardian`.
+
+## End-to-end tests
+
+**Browser.** Stop any running demo first so ports 5173 and 8545 are free. Install Chromium once, then run the test from the repository root. Playwright starts a fresh deployment, opens separate owner and guardian sessions, and verifies the new owner onchain. The test saves six screenshots in [app/e2e/screenshots](app/e2e/screenshots/).
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers
+(cd app && npx playwright install chromium --with-deps)
+npm --prefix app run e2e
+```
+
+![The guardian reviews the requested change of owner and confirms it with their friend.](app/e2e/screenshots/guardian-approve.png)
+
+![The owner tracks friends’ approvals against the 100 points needed to recover.](app/e2e/screenshots/recover-progress.png)
+
+**Viem.** Start `./scripts/dev-local.sh` on a fresh chain. Once deployment finishes, run the following command from the repository root in a second terminal. It sets up the demo account from Anvil #0, combines a direct approval from #1 with a relayed signature from `carol.eth` (#3), and checks that control passed to #4. To repeat the test, restart the launcher first.
+
+```sh
+node scripts/e2e-recover.mjs
+```
+
+## Kit and guardian links
 
 **Password and kit.** ERC-2429 leaves secret derivation to clients. This client derives 32 bytes of secret data from the NFC-normalized password and a random 16-byte salt using Argon2id (64 MiB, three iterations, one lane by default). Import enforces at least 19 MiB and two iterations. The contract sees the commitment at setup and its execution opening at recovery. It never receives the password. The encrypted kit preserves the address book, weights, nonce and derivation settings. AES-256-GCM uses a separately salted, domain-separated key. Keep the kit somewhere accessible after device loss. An exported kit permits offline password guessing.
 
@@ -105,7 +133,7 @@ After a contract ABI change, run `forge build` followed by `npm --prefix app run
 | 0 | Done | Set up the repository, collect references, and document the project. |
 | 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
 | 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
-| 3 | In progress | Owner and guardian screens are available. Full browser end-to-end testing is planned for Stage 3c. |
+| 3 | Done | Owner and guardian screens for ERC-2429, with Chromium and viem end-to-end recovery tests on Anvil. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
 
 ## References
