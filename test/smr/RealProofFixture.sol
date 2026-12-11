@@ -16,8 +16,13 @@ abstract contract RealProofFixture {
     SecretMultisigRecovery internal module;
     SMRDemoAccount internal host;
 
-    function setUp() public {
+    function setUp() public virtual {
         string memory json = _fixture();
+        _deployFixture(json);
+        _installPolicy(_policy(json));
+    }
+
+    function _deployFixture(string memory json) internal {
         VM.chainId(VM.parseJsonUint(json, ".chainId"));
         _deployVerifier();
         // forge-lint: disable-next-line(unsafe-cheatcode)
@@ -32,10 +37,20 @@ abstract contract RealProofFixture {
         VM.assertEq(address(module), VM.parseJsonAddress(json, ".module"));
         VM.assertEq(address(host), VM.parseJsonAddress(json, ".account"));
         VM.assertEq(address(guardianWallet), VM.parseJsonAddress(json, ".guardianWallet"));
-        SMR.Policy memory policy = SMR.Policy({
+    }
+
+    function _policy(string memory json) internal pure returns (SMR.Policy memory) {
+        return SMR.Policy({
             commitment: VM.parseJsonBytes32(json, ".commitment"), salt: bytes16(VM.parseJsonBytes(json, ".salt"))
         });
+    }
+
+    function _installPolicy(SMR.Policy memory policy) internal {
         host.installModule(2, address(module), abi.encode(policy));
+        _activatePolicy(policy);
+    }
+
+    function _activatePolicy(SMR.Policy memory policy) internal {
         (uint64 epoch,, uint48 activateAfter) = module.pendingPolicyOf(address(host));
         VM.warp(activateAfter);
         module.activatePolicy(address(host), epoch, policy);

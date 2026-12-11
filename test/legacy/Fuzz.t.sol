@@ -2,11 +2,11 @@
 pragma solidity 0.9.0;
 
 import {Vm} from "forge-std/Vm.sol";
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {IENS} from "../src/interfaces/IENS.sol";
-import {MerkleMultiProof} from "../src/libraries/MerkleMultiProof.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {IENS} from "../../src/interfaces/IENS.sol";
+import {MerkleMultiProof} from "../../src/libraries/MerkleMultiProof.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract RecoveryFuzzTest {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));

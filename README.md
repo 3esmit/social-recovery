@@ -16,7 +16,7 @@ At execution, the requester supplies the per-recovery reveal, the root, and a Me
 
 *Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The current demo and its tests exercise ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
 
-The successor includes a Noir recovery circuit and a generated UltraHonk verifier compiled with Solidity 0.8.30. The Foundry integration test schedules and finalizes a recovery with a real proof. [Proof tools, artifacts and reproduction commands](circuits/recovery/README.md)
+The successor includes a Noir recovery circuit and a generated UltraHonk verifier compiled with Solidity 0.8.30. Foundry tests exercise genuine proofs for one and sixteen signers and a second recovery using the successor kit. [EIP conformance matrix](docs/eip/conformance.md) · [Proof tools, artifacts and reproduction commands](circuits/recovery/README.md)
 
 In the draft, Argon2id derives a secret from the password and the owner keeps an encrypted recovery kit containing the weighted Merkle address book. If the owner chooses a guardian by ENS name, enrollment pins the resolved wallet address. Each approving guardian signs an EIP-712 request naming the new owner and the next recovery policy. Logos Messaging is an optional transport for encrypted, one-to-one invitations and replies.
 
@@ -124,7 +124,7 @@ Kits created by the setup screen also save the partial reveal inside the encrypt
 
 ```sh
 python3 scripts/generate-ui-vectors.py
-forge test --match-path test/UiVectors.t.sol
+forge test --match-path test/legacy/UiVectors.t.sol
 npm --prefix app test
 ```
 

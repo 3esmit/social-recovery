@@ -2,11 +2,11 @@
 pragma solidity 0.9.0;
 
 import {StdInvariant} from "forge-std/StdInvariant.sol";
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {IERC2429} from "../src/interfaces/IERC2429.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {RecoveryFixture} from "./utils/RecoveryFixture.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {IERC2429} from "../../src/interfaces/IERC2429.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {RecoveryFixture} from "../utils/RecoveryFixture.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract RecoveryHandler is RecoveryFixture {
     uint256 private executions;

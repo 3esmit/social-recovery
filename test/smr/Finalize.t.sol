@@ -1,10 +1,30 @@
 // SPDX-License-Identifier: CC0-1.0
 pragma solidity 0.9.0;
 
+import {Vm} from "forge-std/Vm.sol";
 import {ISecretMultisigRecovery as SMR, ISMRAccount} from "../../src/interfaces/ISecretMultisigRecovery.sol";
 import {ISMRHost} from "../../src/interfaces/ISMRHost.sol";
+import {SMRDemoAccount} from "../../src/demo/SMRDemoAccount.sol";
 import {SMRHost} from "../mocks/SMRHost.sol";
 import {SMRFixture} from "./SMRFixture.sol";
+
+/// @dev Adds a fixed amount of work to the demo host's normal executor dispatch.
+contract CostlyHostDispatch {
+    address private immutable HOST_LOGIC;
+
+    constructor(address logic) {
+        HOST_LOGIC = logic;
+    }
+
+    fallback(bytes calldata data) external returns (bytes memory) {
+        if (msg.sig == ISMRHost.executeFromExecutor.selector) {
+            require(sha256(new bytes(512 * 1024)) == 0x07854d2fef297a06ba81685e660c332de36d5d18d546927d30daad6d7fda1541);
+        }
+        (bool ok, bytes memory result) = HOST_LOGIC.delegatecall(data);
+        require(ok);
+        return result;
+    }
+}
 
 contract SMRFinalizeTest is SMRFixture {
     struct Queued {
@@ -114,6 +134,34 @@ contract SMRFinalizeTest is SMRFixture {
         module.finalize(q.request);
         VM.clearMockedCalls();
         _assertQueued(q);
+        module.finalize(q.request);
+        _assertRotated(q.request);
+    }
+
+    function testHostOutOfGasPreservesWindowAndRetry() public {
+        Queued memory q = _queue();
+        VM.warp(q.executeAfter);
+        bytes memory action = abi.encodeCall(ISMRAccount.recoverOwner, (q.request.newOwner));
+        bytes memory dispatch = abi.encodeCall(
+            ISMRHost.executeFromExecutor, (bytes32(0), abi.encodePacked(address(host), uint256(0), action))
+        );
+        CostlyHostDispatch cost = new CostlyHostDispatch(address(new SMRDemoAccount(owner)));
+        // Keep the enrolled host's storage. Both relayers encounter exactly the same code.
+        VM.etch(address(host), address(cost).code);
+        VM.expectCall(address(host), dispatch);
+        VM.recordLogs();
+        VM.expectRevert(bytes(""));
+        module.finalize{gas: 200_000}(q.request);
+        Vm.Log[] memory logs = VM.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(module)) {
+                assert(logs[i].topics[0] != SMR.RecoveryFinalized.selector);
+                assert(logs[i].topics[0] != SMR.PolicyChanged.selector);
+            }
+        }
+        _assertQueued(q);
+
+        VM.prank(address(0xFA11));
         module.finalize(q.request);
         _assertRotated(q.request);
     }

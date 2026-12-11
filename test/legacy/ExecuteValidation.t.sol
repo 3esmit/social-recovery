@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CC0-1.0
 pragma solidity 0.9.0;
 
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {RecoveryFixture} from "./utils/RecoveryFixture.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {RecoveryFixture} from "../utils/RecoveryFixture.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract ExecuteValidationTest is RecoveryFixture {
     address private constant SECOND_GUARDIAN = address(0x242902);

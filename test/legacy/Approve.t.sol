@@ -2,13 +2,13 @@
 pragma solidity 0.9.0;
 
 import {Vm} from "forge-std/Vm.sol";
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {IERC2429} from "../src/interfaces/IERC2429.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {MockENS} from "./mocks/MockENS.sol";
-import {MockResolver} from "./mocks/MockResolver.sol";
-import {MockERC1271Wallet} from "./mocks/MockERC1271Wallet.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {IERC2429} from "../../src/interfaces/IERC2429.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {MockENS} from "../mocks/MockENS.sol";
+import {MockResolver} from "../mocks/MockResolver.sol";
+import {MockERC1271Wallet} from "../mocks/MockERC1271Wallet.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract RevertingApprovalWallet {
     error WalletUnavailable();

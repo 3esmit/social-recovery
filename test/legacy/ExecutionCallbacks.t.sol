@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CC0-1.0
 pragma solidity 0.9.0;
 
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {IERC2429} from "../src/interfaces/IERC2429.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {RecoveryFixture} from "./utils/RecoveryFixture.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {IERC2429} from "../../src/interfaces/IERC2429.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {RecoveryFixture} from "../utils/RecoveryFixture.sol";
 
 contract CallbackAccount is MockAccount {
     uint256 public constant REQUIRED_CALLBACK_GAS = 500_000;

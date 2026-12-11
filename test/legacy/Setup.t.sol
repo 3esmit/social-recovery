@@ -2,10 +2,10 @@
 pragma solidity 0.9.0;
 
 import {Vm} from "forge-std/Vm.sol";
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {IERC2429} from "../src/interfaces/IERC2429.sol";
-import {IENS} from "../src/interfaces/IENS.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {IERC2429} from "../../src/interfaces/IERC2429.sol";
+import {IENS} from "../../src/interfaces/IENS.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract SetupTest {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));

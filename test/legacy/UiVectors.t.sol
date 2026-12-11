@@ -2,11 +2,11 @@
 pragma solidity 0.9.0;
 
 import {Vm} from "forge-std/Vm.sol";
-import {MultisigRecovery} from "../src/MultisigRecovery.sol";
-import {MockAccount} from "./mocks/MockAccount.sol";
-import {MockENS} from "./mocks/MockENS.sol";
-import {MockResolver} from "./mocks/MockResolver.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MultisigRecovery} from "../../src/MultisigRecovery.sol";
+import {MockAccount} from "../mocks/MockAccount.sol";
+import {MockENS} from "../mocks/MockENS.sol";
+import {MockResolver} from "../mocks/MockResolver.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 /// @notice Cross-language fixture, regenerated with python3 scripts/generate-ui-vectors.py.
 contract UiVectorsTest {

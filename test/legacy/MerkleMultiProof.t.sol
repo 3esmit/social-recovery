@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 pragma solidity 0.9.0;
 
-import {MerkleMultiProof} from "../src/libraries/MerkleMultiProof.sol";
-import {RecoveryHelper} from "./utils/RecoveryHelper.sol";
+import {MerkleMultiProof} from "../../src/libraries/MerkleMultiProof.sol";
+import {RecoveryHelper} from "../utils/RecoveryHelper.sol";
 
 contract MerkleMultiProofTest {
     struct Proof {
