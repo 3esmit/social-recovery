@@ -10,6 +10,8 @@ import {MerkleMultiProof} from "./libraries/MerkleMultiProof.sol";
 /// @notice ERC-2429 singleton. Each account installs and manages its own one-use recovery commitment.
 contract MultisigRecovery is IERC2429 {
     uint256 public constant THRESHOLD = 100e18;
+    // Preserve the historical ens() getter.
+    // forge-lint: disable-next-line(screaming-snake-case-immutable)
     IENS public immutable ens;
 
     mapping(address account => RecoverySet) public active;
@@ -17,7 +19,7 @@ contract MultisigRecovery is IERC2429 {
     mapping(address account => uint256) public nonce;
     mapping(address account => mapping(bytes32 publicHash => bool)) public used;
     mapping(bytes32 leafHash => mapping(bytes32 approveHash => bool)) public approved;
-    bool private executing;
+    bool private transient executing;
 
     error InvalidCommitment();
     error CommitmentAlreadyUsed();

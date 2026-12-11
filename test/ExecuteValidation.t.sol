@@ -93,6 +93,33 @@ contract ExecuteValidationTest is RecoveryFixture {
         _submit(request);
     }
 
+    function testInternalNodeCannotSupplyGuardianApproval() public {
+        Request memory request = _pairRequest(SECOND_GUARDIAN, 50e18);
+        _enroll(request);
+        bytes32 guardianId = request.leafData[0];
+        bytes32 left = RecoveryHelper.treeLeaf(guardianId, uint256(request.leafData[1]));
+        bytes32 right = RecoveryHelper.treeLeaf(request.leafData[2], uint256(request.leafData[3]));
+
+        // Reinterpreting the root's two children as (identifier, weight) preserves its hash.
+        assert(RecoveryHelper.treeLeaf(left, uint256(right)) == request.root);
+        assert(uint256(right) >= recovery.THRESHOLD());
+        request.leafData = new bytes32[](2);
+        request.leafData[0] = left;
+        request.leafData[1] = right;
+        request.indexes = new uint256[](0);
+
+        // Even approval of this exact digest is recorded under the caller's real identifier.
+        bytes32 digest = _approval(request, left);
+        VM.prank(GUARDIAN);
+        recovery.approve(digest, bytes32(0));
+        _expectMissingApproval(request, left);
+
+        assert(recovery.approved(guardianId, digest) && !recovery.approved(left, digest));
+        (bytes32 active,,) = recovery.active(address(account));
+        assert(active == _commitment(request) && recovery.nonce(address(account)) == 0);
+        assert(account.owner() == address(this));
+    }
+
     function testProofMustConsumeEveryDisclosedLeaf() public {
         Request memory request = _pairRequest(SECOND_GUARDIAN, 50e18);
         _enroll(request);

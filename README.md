@@ -10,7 +10,7 @@ Lose your signing key? Ask your friends. This project brings the familiar “for
 
 The Solidity singleton implements the original ERC-2429 recovery flow. The owner commits to a secret hash and the Merkle root of a weighted guardian address book. After losing a key, the owner gives selected guardians a partial reveal derived from the secret. Guardians approve a specific call, either directly or by signing a message that someone else can relay. Approvals support ERC-1271 contract signers. [Implementation notes](docs/erc2429-implementation.md)
 
-At execution, the requester supplies the per-recovery reveal, the root, and a Merkle multiproof for the approving entries. The contract checks their combined weight against the threshold and executes the approved call. The owner must configure recovery again after use. The original ERC-2429 proposal was closed without merging.
+At execution, the requester supplies the per-recovery reveal, the root, and a Merkle multiproof for the approving entries. The contract checks their combined weight against the threshold and executes the approved call. The owner must configure recovery again after use. The original ERC-2429 proposal was closed without merging. [Deviations from ERC-2429](docs/erc2429-implementation.md#deviations-from-erc-2429) · [Security considerations](docs/erc2429-implementation.md#security-considerations)
 
 ### Successor draft — zero-knowledge recovery
 
@@ -45,24 +45,27 @@ A preinstalled ERC-7579 executor enforces the delay and changes the owner throug
 
 ## Toolchain
 
-Stage 1 targets Solidity **0.9.0**, published as a stable release on 2026-12-08. [Solidity release announcement](https://www.soliditylang.org/blog/2026/12/08/solidity-0.9.0-release-announcement/)
+Stage 1 uses Solidity **0.9.0** (`e1c1dafd`), released on 2026-12-08. Foundry targets the Prague EVM. The recovery guard uses EIP-1153 transient storage. [Foundry configuration](foundry.toml) · [Solidity release announcement](https://www.soliditylang.org/blog/2026/12/08/solidity-0.9.0-release-announcement/)
 
-Install `foundryup` using the Foundry installation guide, then run `foundryup` in a new shell to install Forge. Clone with `git clone --recursive https://github.com/3esmit/social-recovery.git`. For an existing checkout, run `git submodule update --init` from the repository root. This initializes forge-std, a git submodule pinned at `0f3a88a`. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
+Install Forge with `foundryup`. Clone recursively to initialize forge-std, a git submodule pinned at `0f3a88a`. For an existing checkout, run `git submodule update --init` from the repository root. [Foundry installation guide](https://www.getfoundry.sh/introduction/installation/)
 
 ```sh
+git clone --recursive https://github.com/3esmit/social-recovery.git
+cd social-recovery
 forge build
 forge test -vv
 forge fmt --check
+forge snapshot --check
 ```
 
-Run `forge snapshot --check` to compare test gas usage with the [gas snapshot](.gas-snapshot).
+Stage 1 has 67 tests across nine suites, including three fuzz properties and a stateful recovery invariant. Run `forge snapshot` to regenerate the [gas snapshot](.gas-snapshot) after an intentional change.
 
 ## Roadmap
 
 | Stage | Status | Deliverable |
 | --- | --- | --- |
 | 0 | Done | Set up the repository, collect references, and document the project. |
-| 1 | Implemented | Implement ERC-2429 and test the recovery flow with Foundry. |
+| 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
 | 2 | Planned | Revise the successor EIP draft using lessons from the implementation. |
 | 3 | Planned | Build a GUI where owners set a password, choose guardians, and request recovery. Guardians receive and approve requests in their own view. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
