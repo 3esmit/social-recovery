@@ -5,6 +5,10 @@ export const recoveryCallsAbi = parseAbi([
   'function recoverAndSetup(address newOwner, bytes32 publicHash, uint256 setupDelay)',
 ])
 
+export function encodeRecoverCalldata(newOwner: Address): Hex {
+  return encodeFunctionData({ abi: recoveryCallsAbi, functionName: 'recover', args: [newOwner] })
+}
+
 export type RecoveryCall =
   | { kind: 'recover'; newOwner: Address; summary: string }
   | { kind: 'recoverAndSetup'; newOwner: Address; publicHash: Hex; setupDelay: bigint; summary: string }

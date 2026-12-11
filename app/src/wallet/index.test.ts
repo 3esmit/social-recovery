@@ -25,13 +25,13 @@ afterEach(() => {
 })
 
 describe('local demo wallets', () => {
-  it('offers the four public Anvil accounts only after verifying the live chain', async () => {
+  it('offers the five public Anvil accounts only after verifying the live chain', async () => {
     let chainId = '0x1'
     const fetchMock = mockChain(() => chainId)
     expect(await listLocalDemoAccounts(rpcUrl, 31337)).toEqual([])
     chainId = '0x7a69'
     const offers = await listLocalDemoAccounts(rpcUrl, 31337n)
-    expect(offers).toHaveLength(4)
+    expect(offers).toHaveLength(5)
     expect(offers[0]).toEqual({ address: owner, label: 'Anvil #0' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     await expect(connectLocalDemoWallet(rpcUrl, 31337, zeroAddress)).rejects.toThrow('offered')

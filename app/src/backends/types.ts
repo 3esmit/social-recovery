@@ -1,5 +1,8 @@
 import type { Address, Hash, Hex } from 'viem';
 
+/** A receipt or wallet replacement established that the requested transaction did not take effect. */
+export class TransactionNotAppliedError extends Error {}
+
 export interface RecoveryDeployment {
   readonly chainId: number;
   readonly recoveryContract: Address;
@@ -65,13 +68,21 @@ export interface RecoveryBackend {
     readonly supportsEns: boolean;
   };
   readState(account: Address): Promise<RecoveryState>;
+  readOwner(account: Address): Promise<Address>;
+  /** Return the mined hash, including a fee-only replacement. Reject reverts and cancellations. */
+  waitForSuccess(hash: Hash): Promise<Hash>;
   setup(context: RecoveryContext, publicHash: Hex, setupDelay: bigint): Promise<Hash>;
   activate(context: RecoveryContext): Promise<Hash>;
   cancelSetup(context: RecoveryContext): Promise<Hash>;
   resolveEns(name: string): Promise<{ node: Hex; address: Address | null }>;
+  resolveEnsNode(node: Hex): Promise<Address | null>;
   signingPayload(request: ApprovalCall, guardian: ApprovalIdentity): Promise<SigningPayload>;
   isApproved(request: ApprovalCall, guardian: ApprovalIdentity): Promise<boolean>;
+  /** A recorded ENS approval remains valid if the resolver changes after approval. */
+  isApprovedForLeaf(request: ApprovalCall, guardianLeafHash: Hex): Promise<boolean>;
   approve(request: ApprovalCall, guardian: ApprovalIdentity): Promise<Hash>;
   approvePreSigned(request: ApprovalCall, response: SignedApproval): Promise<Hash>;
+  /** Simulate admission of the exact response using the deployment's signature and ENS rules. */
+  verifyPreSigned(request: ApprovalCall, response: SignedApproval): Promise<void>;
   execute(context: RecoveryContext, execution: RecoveryExecution): Promise<Hash>;
 }

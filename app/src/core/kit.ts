@@ -3,6 +3,7 @@ import { bytesToHex, hexToBytes, zeroHash, type Address, type Hex } from 'viem'
 import { ensNamehash, leafHash, treeLeaf } from './encoding'
 import { DEFAULT_KDF_PARAMS, deriveKitEncryptionKey, newKdf, parseKdf, type KdfParams, type KdfSettings } from './kdf'
 import { canProveThreshold, merkleRoot } from './merkle'
+import { THRESHOLD } from './weights'
 import { displayText, exactFields, hexBytes, nonzeroAddress, positiveChainId } from './validation'
 
 export type KitGuardian =
@@ -17,6 +18,8 @@ export interface RecoveryKit {
   account: Address
   guardians: KitGuardian[]
   merkleRoot: Hex
+  /** Invitation material computed at enrollment. Older Stage 3a kits omit this field. */
+  partialReveal?: Hex
   kdf: KdfSettings
   createdAt: string
   setupNonce: string
@@ -27,7 +30,6 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const MAX_UINT256 = (1n << 256n) - 1n
-const THRESHOLD = 100n * 10n ** 18n
 
 function uint256Text(value: unknown, field: string): string {
   if (typeof value !== 'string' || !/^(?:0|[1-9][0-9]{0,77})$/.test(value) || BigInt(value) > MAX_UINT256) {
@@ -56,7 +58,7 @@ function guardian(value: unknown): KitGuardian {
 
 export function validateKit(value: unknown): RecoveryKit {
   const obj = exactFields(value, ['v', 'chainId', 'recoveryContract', 'account', 'guardians', 'merkleRoot', 'kdf',
-    'createdAt', 'setupNonce'])
+    'createdAt', 'setupNonce', 'partialReveal'])
   if (obj.v !== 1) throw new Error('Unsupported ERC-2429 kit version')
   if (!Array.isArray(obj.guardians) || !obj.guardians.length) throw new Error('Empty guardian roster')
   // Even the shortest guardian identifier occupies 42 plaintext bytes, or 84 hex characters.
@@ -78,6 +80,7 @@ export function validateKit(value: unknown): RecoveryKit {
   return {
     v: 1, chainId: positiveChainId(obj.chainId), recoveryContract: nonzeroAddress(obj.recoveryContract, 'Recovery contract'),
     account: nonzeroAddress(obj.account, 'Account'), guardians, merkleRoot: root, kdf: parseKdf(obj.kdf),
+    ...('partialReveal' in obj && { partialReveal: hexBytes(obj.partialReveal, 'Partial reveal', 32) }),
     createdAt: obj.createdAt, setupNonce: uint256Text(obj.setupNonce, 'Setup nonce'),
   }
 }
@@ -102,6 +105,10 @@ function aesParams(metadata: ReturnType<typeof header>) {
     iv: Uint8Array.from(hexToBytes(metadata.iv)),
     additionalData: encoder.encode(JSON.stringify(metadata)),
   }
+}
+
+export function assertEncryptedKit(text: string): void {
+  parseEnvelope(text)
 }
 
 export async function encryptKit(kit: RecoveryKit, password: string, wrappingParams: KdfParams = DEFAULT_KDF_PARAMS): Promise<string> {

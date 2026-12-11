@@ -34,8 +34,8 @@ export function getInjectedProvider(): EIP1193Provider | undefined {
   return typeof provider?.request === 'function' ? provider : undefined
 }
 
-export async function connectInjectedWallet(provider: EIP1193Provider): Promise<ConnectedWallet> {
-  const [address] = await provider.request({ method: 'eth_requestAccounts' })
+export async function connectInjectedWallet(provider: EIP1193Provider, prompt = true): Promise<ConnectedWallet> {
+  const [address] = await provider.request({ method: prompt ? 'eth_requestAccounts' : 'eth_accounts' })
   if (!address) throw new Error('The wallet did not share an account.')
   const id = Number(await provider.request({ method: 'eth_chainId' }))
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error('The wallet reported an invalid chain ID.')
@@ -47,6 +47,11 @@ export async function connectInjectedWallet(provider: EIP1193Provider): Promise<
   })
   // personal_sign adds its own prefix and eth_sign is provider-dependent. Use onchain approve.
   return { client: walletClient(getAddress(address), chain, custom(provider, { retryCount: 0 })) }
+}
+
+export async function switchInjectedChain(provider: EIP1193Provider, chainId: number): Promise<void> {
+  if (!Number.isSafeInteger(chainId) || chainId < 1) throw new Error('Invalid target chain.')
+  await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${chainId.toString(16)}` }] })
 }
 
 function localTransport(rpcUrl: string, chainId: number | bigint) {

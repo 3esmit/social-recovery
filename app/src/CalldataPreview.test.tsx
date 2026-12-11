@@ -4,18 +4,19 @@ import { expect, it } from 'vitest'
 import { CalldataPreview } from './CalldataPreview'
 import { recoveryCallsAbi } from './core/calldata'
 
-it('shows the account action and owner for a known call', () => {
+it('explains the owner change in plain language and abbreviates the address', () => {
   const owner = '0x1111111111111111111111111111111111111111'
   const calldata = encodeFunctionData({ abi: recoveryCallsAbi, functionName: 'recover', args: [owner] })
   const html = renderToStaticMarkup(<CalldataPreview calldata={calldata} />)
-  expect(html).toContain(`Change the account owner to ${owner}`)
+  expect(html).toContain('control of this account moves to')
+  expect(html).toContain('…')
   expect(html).not.toContain(calldata)
 })
 
-it('keeps the warning visible and raw bytes solely inside a closed disclosure', () => {
+it('keeps raw bytes solely inside a closed technical disclosure', () => {
   const html = renderToStaticMarkup(<CalldataPreview calldata="0xdeadbeef" />)
-  const disclosure = '<details><summary>Show raw calldata</summary><code>0xdeadbeef</code></details>'
-  expect(html).toContain(disclosure)
-  expect(html.replace(disclosure, '')).toMatch(/^<p role="alert"><strong>Warning[^<]*<\/strong><\/p>$/)
-  expect(html.replace(disclosure, '')).not.toContain('0xdeadbeef')
+  expect(html).toMatch(/<details><summary>Technical details<\/summary>.*0xdeadbeef.*<\/details>/)
+  const visible = html.replace(/<details>.*<\/details>/s, '')
+  expect(visible).toContain('role="alert"')
+  expect(visible).not.toContain('0xdeadbeef')
 })

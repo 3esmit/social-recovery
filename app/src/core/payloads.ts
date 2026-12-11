@@ -118,6 +118,21 @@ function base64url(bytes: Uint8Array): string {
 
 type Route = 'request' | 'response'
 
+/** Read a pasted link as data. Its origin, path and query are never used for navigation. */
+export function pastedFragment(input: string, route: Route): string {
+  if (input.length > MAX_FRAGMENT_LENGTH + 2048) throw new Error('The pasted link is too long.')
+  const text = input.trim()
+  if (/^https?:\/\//i.test(text)) return new URL(text).hash
+  if (text.startsWith('#')) return text
+  if (text.startsWith(route + '=')) return '#' + text
+  if (text.startsWith('{')) {
+    const bytes = new TextEncoder().encode(text)
+    if (bytes.length > MAX_FRAGMENT_LENGTH) throw new Error('The pasted data is too long.')
+    return '#' + route + '=' + base64url(bytes)
+  }
+  return '#' + route + '=' + text
+}
+
 function fragment(route: Route, value: ApprovalRequest | ApprovalResponse): string {
   const bytes = new TextEncoder().encode(JSON.stringify(value))
   const prefix = `#${route}=`

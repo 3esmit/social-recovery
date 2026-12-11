@@ -43,7 +43,7 @@ The Stage 2 revision delays activation of new policies, keeps the active policy 
 | [src/](src/) | ERC-2429 singleton, interfaces, and libraries | Available |
 | [test/](test/) | Recovery lifecycle, signature, multiproof, and fuzz tests | Available |
 | [foundry.toml](foundry.toml) | Compiler and Foundry configuration | Available |
-| [app/](app/) | Stage 1 browser client, wallet adapters and shared encoding tests | Stage 3a foundation |
+| [app/](app/) | Owner and guardian screens for Stage 1, wallet adapters and shared encoding tests | Available |
 
 ## Toolchain
 
@@ -73,9 +73,18 @@ npm --prefix app ci
 
 The launcher starts a disposable Anvil chain on loopback, deploys the ERC-2429 singleton and demo account, writes `app/public/deployments/31337.json`, and starts Vite. Open the local URL printed by Vite. Ctrl-C stops the demo. Anvil account 0 owns the demo account, and `carol.eth` resolves to Anvil account 3. The development wallet uses publicly known test keys. Use disposable data on this local chain.
 
-The Stage 3a shell connects wallets and reads the local account's recovery state. The owner and guardian screens are planned for Stage 3b. The app uses a backend interface for contract access. The deployment reuses the Stage 1 ENS and account mocks and adds an owner-only cancellation method to the demo account. Owner setup and cancellation go through the account so the singleton stores the configuration under the account's address. Permissionless activation and execution go to the singleton.
+To try both roles locally:
+
+1. From **Your account**, choose **Protect my account**. Open **Connect wallet** and select Anvil #0 under **Demo wallet (local test chain only)**. Add friends by wallet address or ENS name, choose their points and confirm the setup. Download the encrypted kit and confirm you saved it.
+2. Open **Recover my account**, unlock the kit and choose Anvil #4 as the new owner. Send each friend their own invitation. Keep the tab open while collecting replies. You can switch between the owner and guardian pages and change demo wallets in that tab. **Check protection** shows the active setup and any change waiting for activation.
+3. On **A friend asked me to help**, paste an invitation and select that friend's demo wallet. Confirm the request with the requester. An onchain approval appears in the owner's view automatically. A signed reply must be sent back and checked there.
+4. Select approvals worth at least 100 points and choose **Recover now**. The app checks the confirmed owner change. Set up new protection and save its kit after a successful recovery.
+
+The demo reuses the Stage 1 ENS and account mocks. Owner setup and cancellation go through the account's authenticated forwarding methods. The UI uses a backend interface for reads, signature checks and transactions. To point the app at another compatible Stage 1 deployment, set `VITE_RECOVERY_CHAIN_ID`, `VITE_RECOVERY_RPC_URL` and `VITE_RECOVERY_CONTRACT` when building. `VITE_RECOVERY_NETWORK_NAME` and the default smart account `VITE_RECOVERY_ACCOUNT` are optional. A static host must serve `index.html` for direct visits to `/owner/*` and `/guardian`.
 
 **Password and kit.** ERC-2429 leaves secret derivation to clients. This client derives 32 bytes of secret data from the NFC-normalized password and a random 16-byte salt using Argon2id (64 MiB, three iterations, one lane by default). Import enforces at least 19 MiB and two iterations. The contract sees the commitment at setup and its execution opening at recovery. It never receives the password. The encrypted kit preserves the address book, weights, nonce and derivation settings. AES-256-GCM uses a separately salted, domain-separated key. Keep the kit somewhere accessible after device loss. An exported kit permits offline password guessing.
+
+Kits created by the setup screen also save the partial reveal inside the encrypted file. This lets the recovery screen check the active commitment and invite friends before deriving the execution opening. For an older kit without this field, paste a guardian invitation from the same enrollment when prompted. If you have no such invitation and still control the account, set up protection again and save the new kit.
 
 **Guardian links.** Requests and responses use versioned URL fragments. The fragment stays out of the HTTP request, but anyone with the link can read its fields. A request identifies the destination and exact calldata. It omits the address book, weights and secret opening. Injected wallets approve onchain. The local demo wallet can also sign the exact ERC-2429 digest for relaying. Ordinary wallet message signing adds a prefix that changes that digest.
 
@@ -96,7 +105,7 @@ After a contract ABI change, run `forge build` followed by `npm --prefix app run
 | 0 | Done | Set up the repository, collect references, and document the project. |
 | 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
 | 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
-| 3 | In progress | Build the Stage 1 owner and guardian UI. Stage 3a supplies the app foundation and local demo. |
+| 3 | In progress | Owner and guardian screens are available. Full browser end-to-end testing is planned for Stage 3c. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
 
 ## References
