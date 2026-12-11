@@ -16,6 +16,8 @@ At execution, the requester supplies the per-recovery reveal, the root, and a Me
 
 *Secret Multisig Account Recovery* is the canonical project specification for Stage 4. The current demo and its tests exercise ERC-2429. The migration plan maps the new requirements to the module, proof circuit, tests and app changes. [Canonical specification](docs/eip/eip-secret-recovery.md) · [Stage 4 migration plan](docs/stage4-plan.md)
 
+The successor includes a Noir recovery circuit and a generated UltraHonk verifier compiled with Solidity 0.8.30. The Foundry integration test schedules and finalizes a recovery with a real proof. [Proof tools, artifacts and reproduction commands](circuits/recovery/README.md)
+
 In the draft, Argon2id derives a secret from the password and the owner keeps an encrypted recovery kit containing the weighted Merkle address book. If the owner chooses a guardian by ENS name, enrollment pins the resolved wallet address. Each approving guardian signs an EIP-712 request naming the new owner and the next recovery policy. Logos Messaging is an optional transport for encrypted, one-to-one invitations and replies.
 
 ```text
@@ -147,4 +149,4 @@ After a contract ABI change, run `forge build` followed by `npm --prefix app run
 
 ## License
 
-Project code and documentation use [CC0-1.0](LICENSE). The forge-std submodule is available under [MIT](lib/forge-std/LICENSE-MIT) or [Apache-2.0](lib/forge-std/LICENSE-APACHE).
+Original project code and documentation use [CC0-1.0](LICENSE). The generated verifier carries Aztec's [Apache-2.0 license](src/verifiers/generated/LICENSE-APACHE). The circuit artifact includes [MIT-licensed Noir standard library code](circuits/recovery/artifacts/LICENSE-Noir-MIT). The forge-std submodule is available under [MIT](lib/forge-std/LICENSE-MIT) or [Apache-2.0](lib/forge-std/LICENSE-APACHE).

@@ -10,8 +10,10 @@ interface IBBVerifier {
 }
 
 /// @notice Adapts the ten EIP limbs to an immutable deployment of a generated verifier.
-/// @dev Deploy with the manifest's self-contained verifier, whose code embeds the verification
-/// key and checks the proof's exact length, field encodings, curve points and proof equations.
+/// @dev Deploy with the manifest's bb 6.1.0 optimized Keccak-ZK verifier. Its embedded key
+/// fixes the proof length. Its decoder checks the BN254 scalar and coordinate bounds and the
+/// 136/120-bit accumulator limbs. Its checked EC precompiles validate points. The adapter
+/// supplies the ten application limbs separately from these opaque proof bytes.
 contract SMRVerifier is ISMRVerifier {
     // Keep the deployment readbacks in the same style as the module's verifier() getter.
     // forge-lint: disable-next-line(screaming-snake-case-immutable)

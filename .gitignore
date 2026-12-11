@@ -2,6 +2,12 @@
 out/
 cache/
 broadcast/
+# Local proof toolchain, compiler output, private prover inputs and witnesses
+/.tools/
+/circuits/recovery/target/
+/circuits/recovery/Prover.toml
+/circuits/recovery/Prover.json
+/circuits/recovery/*.gz
 # Node / UI
 node_modules/
 dist/

@@ -1,0 +1,170 @@
+{
+  "relation": "Secret Multisig Account Recovery v1",
+  "statement": "docs/eip/eip-secret-recovery.md#zero-knowledge-statement",
+  "publicInputs": {
+    "encoding": "Ten uint128 values, high limb before low, unsigned big-endian",
+    "order": [
+      "scope",
+      "C",
+      "D",
+      "S",
+      "T"
+    ]
+  },
+  "suite": {
+    "proofSystem": "UltraHonk",
+    "flavor": "UltraKeccakZK",
+    "curve": "BN254",
+    "polynomialCommitment": "KZG",
+    "transcript": "Keccak-256",
+    "verifierTarget": "evm",
+    "nargo": "1.0.0",
+    "barretenberg": "6.1.0",
+    "binaryPins": {
+      "path": "scripts/zk-tools.sh",
+      "bytes": 4410,
+      "sha256": "79e0692fa79d1591a6d4f739b1a9a7d359aab850d4e0d4e608bb44a8413f55da"
+    },
+    "verifierGenerator": "https://github.com/AztecProtocol/aztec-packages/blob/v6.1.0/barretenberg/cpp/src/barretenberg/dsl/acir_proofs/honk_zk_optimized_contract.hpp",
+    "generatedSolidity": {
+      "compiler": "0.8.30+commit.73712a01",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "evmVersion": "prague",
+      "viaIR": false,
+      "metadata": {
+        "bytecodeHash": "ipfs"
+      }
+    },
+    "adapterSolidity": {
+      "compiler": "0.9.0+commit.e1c1dafd",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "evmVersion": "prague",
+      "viaIR": false,
+      "metadata": {
+        "bytecodeHash": "ipfs"
+      }
+    }
+  },
+  "circuit": {
+    "package": {
+      "path": "circuits/recovery/Nargo.toml",
+      "bytes": 84,
+      "sha256": "ac5c0086093d3e596d81c97b31eb32cd11ac83043e8daf74168cb3f1a49d382f"
+    },
+    "sources": [
+      {
+        "path": "circuits/recovery/src/main.nr",
+        "bytes": 3392,
+        "sha256": "a983d6d821ffdc7221ac3ba74eca7c95e6543c4184ffb8f815155ca4e2fdfb01"
+      },
+      {
+        "path": "circuits/recovery/src/quorum_tests.nr",
+        "bytes": 4724,
+        "sha256": "52dd59c016de1cf1d120c2fcb6c8b45744823be0806c7f94b85aada9803757e0"
+      },
+      {
+        "path": "circuits/recovery/src/sha.nr",
+        "bytes": 2627,
+        "sha256": "6ad8573148a99f06f1411665424488665a3ea08c52120b9333954ada7da3e932"
+      },
+      {
+        "path": "circuits/recovery/src/tests.nr",
+        "bytes": 7249,
+        "sha256": "ca20af5fb13b339ddbead8eeecc9fb00aadb9c05bfe51924b4b15d42e1274f65"
+      }
+    ],
+    "artifact": {
+      "path": "circuits/recovery/artifacts/recovery.json",
+      "bytes": 892807,
+      "sha256": "68f8355ebc27eee157d2b262e122ca3d1689d435258953e3ef291b2b9553230d"
+    },
+    "acirBytecodeSha256": "59ee24f09c74e789a216a1698d12a3361d36e3700aa9c6c3aefa8e28d822156b",
+    "evaluationDomain": 1048576,
+    "logN": 20
+  },
+  "verificationKey": {
+    "path": "circuits/recovery/artifacts/vk",
+    "bytes": 1888,
+    "sha256": "784432e7b733aaba13bef9145e52a0b09d1f8564cbb8137327840076c7997967",
+    "moduleKeyId": "0x784432e7b733aaba13bef9145e52a0b09d1f8564cbb8137327840076c7997967",
+    "bbTranscriptVkHash": "0x1b5787bd9f366730a4ae0d78bbe5c1e4f45de80265f39cfa37d825d68ec1611d"
+  },
+  "provingKey": {
+    "form": "Runtime-derived from ACIR, raw VK and universal SRS with bb 6.1.0 -t evm",
+    "digestScope": "Portable proving material. bb has no serialized proving-key file for this target.",
+    "encoding": "For each segment append its U64 big-endian byte length, then its bytes",
+    "segments": [
+      "base64-decoded bytecode from the ACIR artifact",
+      "raw vk file",
+      "compressedG1 range",
+      "g2 file"
+    ],
+    "sha256": "32581dca0ddd52c23dc277d0db66dbe493cd55b4c91c2e5e7987debd84914eec"
+  },
+  "srs": {
+    "scheme": "Universal BN254 monomial KZG SRS from Aztec Ignition",
+    "ceremony": "https://github.com/AztecProtocol/ignition-verification",
+    "backendChunkTable": "https://github.com/AztecProtocol/aztec-packages/blob/v6.1.0/barretenberg/cpp/src/barretenberg/srs/factories/bn254_g1_chunk_hashes.hpp",
+    "compressedG1": {
+      "url": "https://crs.aztec-cdn.foundation/g1_compressed.dat",
+      "rangeStart": 0,
+      "rangeBytes": 33554432,
+      "points": 1048576,
+      "sha256": "f767d001dd244d42bb3863f0edc7644356ba33c662fe4fe6fb98793f8b918bd4"
+    },
+    "g2": {
+      "url": "https://crs.aztec-cdn.foundation/g2.dat",
+      "bytes": 128,
+      "sha256": "01797bfc4de5a96f0e516a9ea4537d18786dc30cb991aca4274c95822b69c32f"
+    }
+  },
+  "proof": {
+    "encoding": "bb binary proof, big-endian 32-byte words, external public inputs supplied separately",
+    "bytes": 10304,
+    "wordOrder": [
+      "8 pairing-accumulator limbs",
+      "Gemini masking commitment",
+      "W_L, W_R, W_O, lookup read counts, lookup read tags, W_4, lookup inverses, Z_PERM",
+      "Libra concatenation commitment and sum",
+      "sumcheck univariates (9 Fr per round)",
+      "42 entity evaluations",
+      "Libra evaluation",
+      "Libra grand product and quotient commitments",
+      "Gemini fold commitments",
+      "Gemini A evaluations",
+      "4 Libra evaluations",
+      "Shplonk Q and KZG quotient commitments"
+    ],
+    "scalars": "Canonical Fr, 0 <= value < 21888242871839275222246405745257275088548364400416034343698204186575808495617",
+    "g1": "Affine (x,y), both < 21888242871839275222246405745257275088696311157297823662689037894645226208583. EIP-196/197 enforce curve membership. (0,0) encodes the identity.",
+    "pairingAccumulator": "Two affine points, each coordinate split into low 136 and high 120 bits. Reconstructed coordinates must be canonical Fq. All-zero limbs select the default accumulator. Otherwise both points must be nonidentity."
+  },
+  "generatedSource": {
+    "path": "src/verifiers/generated/HonkVerifier.sol",
+    "bytes": 371941,
+    "sha256": "932e0cd82aecd71c41539d72728f292b126682a589e19d2e37d3c3168a9f9779"
+  },
+  "deployment": {
+    "network": "Ephemeral Foundry integration test",
+    "chainId": 31337,
+    "module": {
+      "address": "0xb6fA473F5366582EdadE52d41D2c5DD1597fcF15"
+    },
+    "generatedVerifier": {
+      "address": "0x91c52A60a187A9bCc7397e07D91E3468cCf9aF34",
+      "runtimeBytes": 17574,
+      "runtimeCodeKeccak256": "0xd18be40837c8c58fbdbf9069293d48424e113abca68e2836292fb9738f2cb613"
+    },
+    "adapter": {
+      "address": "0xB9113b54C914Ea47A6C8d8272964744a4A8F9809",
+      "runtimeBytes": 978,
+      "runtimeCodeKeccak256": "0xf8714ffef17001901fe38f857cc5d6bc7273e05bc0c08c70915ea147bcfd8aa6"
+    }
+  }
+}

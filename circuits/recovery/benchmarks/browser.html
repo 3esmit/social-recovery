@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Recovery circuit benchmark</title>
+  <h1>Recovery circuit benchmark</h1>
+  <pre id="result" aria-live="polite">Loading public test inputs…</pre>
+  <script type="module">
+    import { Noir } from '@noir-lang/noir_js';
+    import { Barretenberg, BackendType } from '@aztec-foundation/bb.js';
+    import { ungzip } from 'pako';
+
+    const out = document.querySelector('#result');
+    async function read(name) {
+      const response = await fetch('/data/' + name);
+      if (!response.ok) throw new Error('Could not load ' + name);
+      return response;
+    }
+    async function binary(name) {
+      return new Uint8Array(await (await read(name)).arrayBuffer());
+    }
+
+    async function run() {
+      const count = new URLSearchParams(location.search).get('count') || '1';
+      if (!['1', '16'].includes(count)) throw new Error('Choose 1 or 16 test approvals.');
+      if (!crossOriginIsolated) throw new Error('Enable COOP and COEP for threaded WASM.');
+
+      const [artifact, input, vk, g1, g2] = await Promise.all([
+        read('recovery.json').then(r => r.json()), read('n' + count + '.json').then(r => r.json()),
+        binary('vk'), binary('g1.dat'), binary('g2.dat')
+      ]);
+      const noir = new Noir(artifact);
+      await noir.init();
+      const bytecode = ungzip(Uint8Array.from(atob(artifact.bytecode), c => c.charCodeAt(0)));
+      const start = performance.now();
+      const { witness } = await noir.execute(input);
+      const executionEnd = performance.now();
+      const api = await Barretenberg.new({ backend: BackendType.WasmWorker, threads: 8, skipSrsInit: true });
+      try {
+        await api.srsInitSrs({ pointsBuf: g1, numPoints: g1.length / 32, g2Point: g2 });
+        const rawWitness = ungzip(witness);
+        const settings = { ipaAccumulation: false, oracleHashType: 'keccak', disableZk: false, optimizedSolidityVerifier: false };
+        const proveStart = performance.now();
+        const { proof, publicInputs } = await api.circuitProve({
+          witness: rawWitness,
+          circuit: { name: 'recovery', bytecode, verificationKey: vk },
+          settings
+        });
+        const proveEnd = performance.now();
+        const { verified } = await api.circuitVerify({ verificationKey: vk, publicInputs, proof, settings });
+        const verifyEnd = performance.now();
+        const limbs = publicInputs.map(word =>
+          BigInt('0x' + Array.from(word, b => b.toString(16).padStart(2, '0')).join('')));
+        if (!verified || limbs.length !== 10 || limbs.some((word, i) => word !== BigInt(input.limbs[i]))) {
+          throw new Error('The proof or the public inputs failed verification.');
+        }
+        return {
+          count: Number(count), completed: true, proofBytes: proof.length * 32,
+          witnessMs: executionEnd - start, setupMs: proveStart - executionEnd,
+          proveMs: proveEnd - proveStart, verifyMs: verifyEnd - proveEnd
+        };
+      } finally {
+        await api.destroy();
+      }
+    }
+
+    run().then(result => { out.textContent = JSON.stringify(result, null, 2); })
+      .catch(error => { out.textContent = String(error); });
+  </script>
+</html>
