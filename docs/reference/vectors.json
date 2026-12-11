@@ -123,5 +123,15 @@
     "129420504507693484613457341413146386175",
     "272988637807163661618386681581173428956",
     "142934477120794167142349690350335362439"
-  ]
+  ],
+  "replacementWithoutRecovery": {
+    "nonceBefore": 0,
+    "nonceAfter": 0,
+    "epochBefore": 7,
+    "epochAfter": 8,
+    "activeCommitmentBefore": "0x71dfc97aed5fa923ab3e1a8cb3b97961fa4508c59632516f2793a4eb87bf4490",
+    "activeCommitmentAfter": "0x50db3c820751b889fcbe8b8b146c5cc26ea4a5a1d5db68e9ef686987e00b6571",
+    "oldApprovalDigest": "0x176b2c3621b33f44ef23d149713a35e1b3a6132197131f1ac303335cb552a531",
+    "epochOnlyDigestControl": "0x21543de09da65c17256753911aa88f09f99f7c53ebd10df6b282b633094c8dce"
+  }
 }

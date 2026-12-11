@@ -13,7 +13,7 @@ requires: 712, 1271, 7579
 
 ## Abstract
 
-An account holder who loses their signing key can open an encrypted address book with a password, ask selected friends to approve a new owner, and relay their signatures together. A zero-knowledge proof links the password-derived key and the signing friends to a weighted policy registered before the loss. The chain learns which addresses approved when the request is submitted. The protocol keeps unselected guardian identities, individual weights, the threshold and tree openings out of calldata. A preinstalled ERC-7579 executor enforces a delay, allows the current owner to cancel, and replaces the owner and recovery policy atomically.
+An account holder who loses their signing key can open an encrypted address book with a password, ask selected friends to approve a new owner, and relay their signatures together. A zero-knowledge proof links the password-derived key and the signing friends to a weighted policy registered before the loss. The chain learns which addresses approved when the request is submitted. The protocol keeps unselected guardian identities, individual weights, the threshold and tree openings out of calldata. An ERC-7579 executor delays first enrollment, policy replacements and scheduled recoveries. The current owner can cancel during the delay. A finalized recovery replaces the owner and policy atomically.
 
 ## Motivation
 
@@ -29,38 +29,48 @@ The key words “MUST”, “MUST NOT”, “REQUIRED”, “SHALL”, “SHALL 
 
 The **account** is the smart account being recovered. Its **owner** is the authority managed by the account's recovery hook. A **guardian** is an enrolled Ethereum address with a positive integer weight. A **requester** has recovered the private policy and controls the proposed new owner. A **relayer** supplies gas. These roles need no shared operator. Guardians sign offchain. Any address MAY schedule, expire, or finalize a recovery.
 
-The REQUIRED profile accepts Ethereum secp256k1 signatures and deployed ERC-1271 wallets. It discloses the approving addresses in transaction calldata. All members and the full policy are private at enrollment. The protocol MUST NOT require disclosure of unselected members, leaves, paths, threshold, weights, password, or password-derived keys on chain. If all guardians approve, all their addresses become visible.
+The REQUIRED profile accepts Ethereum secp256k1 signatures and deployed ERC-1271 wallets. Enrollment publishes a commitment and salt. It MUST NOT publish the roster. Guardians sign individually offchain. The module MUST admit approvals only as one batch at scheduling and MUST NOT emit a per-guardian approval event. It MUST NOT require public disclosure of unselected members, tree openings, individual weights, threshold, password or password-derived keys. Each submitted signature and signer address is public. The requester MAY choose any relayer.
 
 Each deployment MUST have an immutable module, proof verifier, verification key, account action and delay, with no administrator able to change their meaning. A wallet MUST select a trusted deployment before loss, confirm installation as an ERC-7579 executor, and authenticate the account's recovery hook. Anyone choosing a different verifier suite deploys a different module with its own EIP-712 domain. [ERC-7579][erc7579]
 
 ### Bytes, keys and enrollment
 
-`H` is SHA-256. `||` concatenates bytes without padding or lengths. `U8`, `U16`, `U32`, `U64` and `U256` encode an unsigned integer in exactly 1, 2, 4, 8 and 32 bytes respectively, most significant byte first. Addresses are raw 20-byte values. Each leading `0x00` through `0x08` in the constructions below is **one byte**. Keccak-256 is used separately for EIP-712. All arithmetic affecting state, constraints and decoding MUST reject out-of-range values and MUST NOT wrap.
+`H` is SHA-256. `||` concatenates bytes without padding or implicit lengths. `U8`, `U16`, `U32`, `U64` and `U256` encode unsigned integers in exactly 1, 2, 4, 8 and 32 big-endian bytes. Addresses are 20 raw bytes. Hashes, blinds and derived keys are 32 bytes. Salts are 16 bytes. All arithmetic affecting state, constraints or decoding MUST reject out-of-range values and MUST NOT wrap. Clients MUST validate field widths before any ABI padding.
 
-For each new policy, including on another chain, the enrolling client MUST generate an independent, nonzero 16-byte salt and independent uniformly random 32-byte blinds for all occupied leaves using a cryptographic random source. The first installation uses epoch 1. Subsequent policies use the next epoch from the module's persistent counter. Let:
+For each new policy, including on another chain, the enrolling client MUST generate an independent, nonzero salt and independent uniformly random blinds for all occupied leaves using a cryptographic random source. The first policy targets epoch 1. A proposed policy or signed recovery successor targets the last effective epoch plus one. Only activation or successful finalization makes that epoch effective. Derive the password material outside the circuit:
 
 ```text
-scope = H(0x00 || U256(chainId) || account || module || U64(epoch) || salt)
 P     = UTF8(NFC(password))
 M     = Argon2id(P, salt, version=0x13, m=65536 KiB, t=3, p=4, outlen=32)
-K     = H(0x08 || M)
-B     = H(0x07 || M || scope)
 ```
 
 The input password MUST be nonempty Unicode scalar text. Preserve case, spaces and punctuation, apply NFC, encode as UTF-8 with no BOM, reject ill-formed input, and supply no Argon2 secret or associated data. Clients MUST use this profile without a cheaper fallback. `K` is the secret witness key and `B` the backup key. A client SHOULD erase intermediate keys after use and SHOULD ask for a fresh passphrase after suspected disclosure. No onchain function accepts the password. [Unicode normalization][nfc] · [Argon2id][argon]
 
-A policy occupies a binary tree with 64 indexed slots. Assign each of 1–64 guardians to a different slot. Each guardian has a kind (0 for an Ethereum signing key, 1 for an ERC-1271 wallet), a nonzero address, a weight in 1–65535, and a blind. Enrollment MUST reject duplicate addresses, including across kinds, and a threshold outside 1 through the sum of the largest 16 weights (or all weights if fewer). At most 16 approvals fit in one request. The enrolling client MUST validate the full policy before committing it. The chain can validate the disclosed quorum without learning whether the owner chose other members wisely.
+A policy occupies a binary tree with 64 indexed slots. Assign each of 1–64 guardians to a different slot. Each guardian has a kind (0 for an Ethereum signing key, 1 for an ERC-1271 wallet), a nonzero address, a weight in 1–65535, and a blind. The enrolling client MUST reject duplicate slots and addresses, including across kinds. The `uint32` threshold MUST be in `[1, sum(largest min(16, guardianCount) weights)]`. This makes the policy reachable within the 16-approval limit. Enrollment checks the full policy. A recovery proof checks only the submitted quorum.
 
-```text
-occupied leaf = H(0x01 || U8(kind) || address || U16(weight) || blind)
-empty leaf    = H(0x02)
-parent        = H(0x03 || left || right)
-C             = H(0x04 || scope || K || root || U32(threshold))
-```
+#### Hash domains
 
-Build exactly six levels of parents by pairing positions (0,1), (2,3), and so on in each level. Preserve left/right order. Siblings in a path are supplied leaf first. At level j, bit j of the slot, starting with its least significant bit, determines whether the current node is the right child. Only `(C, salt)` is installed. The all-zero commitment is reserved for an inactive policy.
+Clients, circuits and modules MUST use `H(tag || fields)` exactly as specified below wherever they compute a listed value. Each tag is one byte and identifies one construction. Lengths count the tag. In the signer list, `n` is the exact number of real entries, in the order specified under guardian consent.
 
-A guardian MAY be selected by ENS name. A client offering this option MUST normalize the name, resolve and display a nonzero 20-byte address for the intended chain at enrollment, and obtain the owner's confirmation of the address and signing kind. A missing or ambiguous chain record MUST fail unless the owner independently supplies and confirms the literal address. Keep the name and lookup context as private contact data. A transfer, expiry, wildcard response or later resolver change MUST NOT change the committed signer. Re-enroll to follow a new address. [ERC-137][erc137] · [ENS normalization][ens15] · [Wildcard resolution][ens10] · [Chain-specific records][ens11]
+| Tag | Output | Fields after the tag, in order | Bytes |
+| --- | --- | --- | ---: |
+| `0x00` | Policy scope | `U256(chainId) ‖ account ‖ module ‖ U64(epoch) ‖ salt` | 97 |
+| `0x01` | Occupied leaf | `U8(kind) ‖ address ‖ U16(weight) ‖ blind` | 56 |
+| `0x02` | Empty leaf | Empty string of bytes | 1 |
+| `0x03` | Parent | `left ‖ right` | 65 |
+| `0x04` | Policy commitment `C` | `scope ‖ K ‖ root ‖ U32(threshold)` | 101 |
+| `0x05` | Signer digest `S` | `U8(n)` then exactly `n` copies of `U8(kind) ‖ signer` | 2 + 21 × n |
+| `0x06` | Request tag `T` | `scope ‖ K ‖ root ‖ D ‖ S` | 161 |
+| `0x07` | Backup key `B` | `M ‖ scope` | 65 |
+| `0x08` | Witness key `K` | `M` | 33 |
+
+Here `‖` has the same meaning as `||`. Fixed widths and the one counted list give each tag a single parse. In particular, a parent MUST use `0x03`, including when either child is empty. Stage 1 used the same 64-byte preimage shape for leaves and parents and relied on the separately checked approval to disambiguate them. Here the circuit distinguishes those roles at the hash itself. EIP-712 uses Keccak-256 and its own framing. The kit's occupancy byte and AEAD authentication tag are serialization fields. [Stage 1 security considerations](../erc2429-implementation.md#security-considerations)
+
+Build exactly six levels of parents by pairing positions (0,1), (2,3), and so on in each level. Preserve left/right order. At depth `j = 0..5` from the leaf, bit `(slot >> j) & 1` is 0 for a left child and 1 for a right child. Onchain policy data consists of `(C, salt)`. A zero commitment denotes an inactive or absent policy.
+
+A guardian MAY be selected by ENS name. At enrollment the client MUST normalize the name, resolve it on the intended chain, and display the chain, nonzero 20-byte address and signing kind for the owner's confirmation. A missing or ambiguous chain record MUST fail unless the owner independently supplies and confirms the literal address. The leaf commits to the confirmed kind and address. Keep the name and lookup context as private contact data. [ERC-137][erc137] · [ENS normalization][ens15] · [Wildcard resolution][ens10] · [Chain-specific records][ens11]
+
+Before soliciting signatures the requester MUST check the restored kit against the active account, chain, module, epoch and commitment. The requester MUST use the pinned kind and address for each invitation and verify each reply against them. Guardian software MUST check the selected signing wallet and kind against the invitation and the request's chain, module and account before signing. A fresh lookup MAY warn about a changed contact record. Signing, scheduling and finalization MUST NOT use a fresh resolution as authority. ERC-2429 resolved names at approval time, so a changed or compromised resolver could redirect later approvals. Following a new address here requires confirming it and enrolling it in a new policy. [Stage 1 ENS findings](../erc2429-implementation.md#security-considerations)
 
 ### Portable recovery kit
 
@@ -72,9 +82,9 @@ AAD       = ASCII("SMR1") || scope || C
 plaintext = U32(threshold) || slot[0] || ... || slot[63] || U32(L) || hints[L] || pad
 ```
 
-Use RFC 8439 IETF ChaCha20-Poly1305 with key `B`, a 12-byte nonce unique under that key, this exact AAD, and a 16-byte tag. Each empty slot is 56 zero bytes. An occupied slot is `0x01 || U8(kind) || address || U16(weight) || blind`. Nonempty hints are a UTF-8 JSON object with unique keys equal to the canonical decimal indices of occupied slots (no leading zeros) and string contact hints as values. Empty hints use length zero. Padding is any number of zero bytes. An exporter SHOULD pad kits to a common size when their lengths would distinguish contact directories. [AEAD construction][aead]
+Use RFC 8439 IETF ChaCha20-Poly1305 with key `B`, a 12-byte nonce unique under that key, this exact AAD, and a 16-byte authentication tag. An exporter can seal once per policy key and copy the resulting file for additional backups. If it re-encrypts under the same key, it MUST ensure nonce uniqueness across all writers, including after a restore. Both `scope` and `C` in the AAD MUST be exactly 32 bytes. Each empty slot is 56 zero bytes. An occupied slot is `0x01 || U8(kind) || address || U16(weight) || blind`. The fixed plaintext prefix through `U32(L)` is 3,592 bytes. `L` counts UTF-8 bytes. For nonempty hints the JSON object MUST have unique keys equal to canonical decimal indices of occupied slots (no leading zeros) and Unicode scalar strings as values. Exporters and importers MUST reject unpaired surrogates, including escaped ones. Empty hints use `L = 0`. Importers MUST reject truncated records, lengths beyond the authenticated plaintext and nonzero padding. An exporter SHOULD pad kits to a common size when their lengths would distinguish contact directories. [AEAD construction][aead]
 
-After authenticating the entire ciphertext, the importer MUST check the encoding, slots, threshold and current onchain commitment by rebuilding the tree. It MUST reject stale kits or mismatches before asking friends to sign. The next kit MUST be prepared, backed up and checked under the proposed next epoch before requesting approvals for it. Enrollment and recovery MUST NOT send the plaintext roster or proof witness to guardians or relayers. A party that receives an encrypted kit can test password guesses offline.
+The importer MUST authenticate the entire ciphertext before using its contents, check all enrollment constraints, rebuild the tree and recompute `C`. For recovery the requester MUST compare with the **active** commitment, salt and effective epoch read from the installed module. A pending policy or a stale kit MUST NOT be used to solicit signatures. Separately, the requester MUST prepare, back up and test-restore the successor kit against its **proposed** commitment, salt and target epoch before soliciting approvals. This local check is possible before the successor activates. Enrollment and recovery MUST NOT send the plaintext roster or proof witness to guardians or relayers. A party that receives an encrypted kit can test password guesses offline.
 
 ### Guardian consent and request identifier
 
@@ -86,7 +96,11 @@ Recovery(address account,uint64 epoch,uint64 nonce,address newOwner,bytes32 next
 D = keccak256(0x1901 || domainSeparator || hashStruct(Recovery))
 ```
 
-Use EIP-712's 32-byte field encoding inside each struct hash. In particular `bytes16` is right-padded and integer and address values are left-padded. The request identifier is `D`. The epoch selects the current commitment. The nonce is the account's next recovery nonce within that epoch. `validUntil` is the last block timestamp, in seconds, at which the request can be **scheduled**. The replacement policy in the signature targets the same account, chain and module at `epoch + 1`. The requester MUST confirm control of the new owner and the successor policy before solicitation, for example by validating a fresh local challenge using the new credential and restoring the next kit. Guardian software SHOULD display the chain, account, module, new owner, successor commitment, deadline and delay and prompt for independent identity and destination verification. Individual invitations need contain only the common request and the recipient's reply route. Additional friends can sign the same request without consulting earlier signers.
+Use EIP-712's 32-byte field encoding inside each struct hash. `bytes16` is right-padded. Addresses and in-range integers are left-padded. The request identifier is `D`. Each effective epoch MUST identify exactly one active commitment for that account, chain and module. The signed epoch selects that commitment indirectly. The proof opens its root directly. The nonce selects the next admission within the epoch. At admission, the module MUST compare both fields with active state and require `block.timestamp <= validUntil`. This inclusive uint48 deadline limits **scheduling** only. The signed successor targets the same account, chain and module at `epoch + 1`.
+
+A proposal alone MUST NOT retire old signatures. Once a replacement **activates**, even without recovery execution, the module MUST advance the epoch and reject every earlier epoch, including if the numeric nonce matches again. Stage 1 needed a fresh partial reveal to invalidate consent when only the root changed. Before admission, the account can retire all outstanding signatures immediately using `invalidateApprovals()`. The baseline gives guardians no onchain withdrawal method. A guardian can withhold a signature or ask a recipient to discard it, but a delivered copy can still be submitted until it expires or its epoch/nonce is retired. A public per-guardian revocation registry would also disclose guardian activity. A contract wallet may change its own validation result before admission. After scheduling, only the lifecycle rules for the queued request apply.
+
+Before solicitation the requester MUST confirm control of the new owner and verify the successor kit. Before signing, clients MUST check the host installation, active policy and epoch, next nonce, unexpired deadline and absence of a queued recovery for the intended account, chain and module. Each invitation identifies the recipient's own signer address and kind, the common typed request and domain, and a private reply route. Guardian software SHOULD display the chain, account, module, new owner, successor commitment, deadline and delay and prompt for independent identity and destination verification. Additional friends may sign the same request independently. [Stage 1 approval lifetime](../erc2429-implementation.md#security-considerations)
 
 A submitted array has 1–16 approvals in strictly increasing numerical order by signer address regardless of kind. The module MUST reject zero addresses, duplicate addresses, unordered entries and unknown kinds. Compute:
 
@@ -95,26 +109,30 @@ S = H(0x05 || U8(number of approvals) || (U8(kind) || signer)[0] || ... || (U8(k
 T = H(0x06 || scope || K || root || D || S)
 ```
 
-For each entry verify the signature over exactly `D` before admission. The committed kind determines the check. Failure MUST reject the request without trying another kind.
+For each entry the module MUST verify the signature over exactly `D` before admission using the single signing kind committed in its leaf. A failed approval MUST abort scheduling without trying another kind.
 
-- **Kind 0.** Accept exactly 65 bytes `r || s || v` with 32-byte big-endian scalars, `1 <= r < n`, `1 <= s <= floor(n/2)`, and a final byte 27 or 28, where `n` is the secp256k1 group order. The EVM recovery result MUST equal the nonzero signer. This kind deliberately authorizes the signing key even if the address has delegated code. [EIP-2][eip2]
-- **Kind 1.** Require deployed code and a successful `STATICCALL` to `isValidSignature(bytes32,bytes)` on the signer with `(D, signature)`. Require a properly ABI-encoded `bytes4` result with magic value `0x1626ba7e`. Empty, malformed or reverting answers fail. Pass only the enrolled wallet's signature encoding. The module MUST NOT invoke a factory, run ERC-6492 preparation calls or grant an ECDSA fallback for this kind. A counterfactual wallet can deploy first and return a native signature. Approvals are evaluated against EVM state at scheduling. [ERC-1271][erc1271] · [ERC-6492][erc6492]
+- **Kind 0.** The module MUST accept only a 65-byte `r || s || v` with 32-byte big-endian scalars, `1 <= r < n`, `1 <= s <= floor(n/2)` and a final byte 27 or 28, where `n` is the secp256k1 group order. It MUST reject EIP-2098 compact signatures. The recovered address MUST be nonzero and equal the submitted signer. This kind authorizes the signing key even when the address has delegated code. [EIP-2][eip2]
+- **Kind 1.** The module MUST require deployed code and issue a `STATICCALL` to the signer using the current `isValidSignature(bytes32,bytes)` ABI with arguments `(D, signature)`. Schedule-time EVM state determines validity. On success the return size MUST be exactly 32 bytes, containing `0x1626ba7e` followed by 28 zero bytes. The caller MUST copy at most one word of returndata, even on failure. A revert, failed call, short or long return, wrong magic or nonzero padding MUST cause the module to revert with `InvalidApproval()`, without bubbling wallet revert data. If the caller itself exhausts gas the transaction reverts. The module MUST NOT try the legacy `isValidSignature(bytes,bytes)` selector and magic `0x20c13b0b`, switch to ECDSA, or execute ERC-6492 preparation calls. Stage 1 accepted legacy wallets and fallback signatures. One ABI and one signing kind per leaf make the authority a guardian grants here explicit. A counterfactual wallet can deploy first and return a native signature. [ERC-1271][erc1271] · [ERC-6492][erc6492] · [Stage 1 signature handling](../erc2429-implementation.md#configuration-and-approvals)
 - **Passkeys.** A deployed kind-1 wallet MAY validate a WebAuthn assertion. A client using this option MUST use the 32 raw bytes of `D` as the challenge. Its wallet verifier MUST check the registered credential/key, `webauthn.get`, the base64url challenge, allowed origin, RP ID hash, user presence and user verification, enforce its cross-origin policy, and verify the signature over `authenticatorData || SHA256(original clientDataJSON bytes)`. For ES256, P-256 verification is one step in this check. Clients MUST confirm support on the actual chain and reject missing or malformed precompile results. [WebAuthn assertion verification][webauthn] · [RIP-7212][rip7212] · [EIP-7951][eip7951]
 
 ### Zero-knowledge statement
 
 The module MUST derive `scope` and `C` from trusted current state, `D` from the submitted request and domain, and `S` from the exact approvals it verifies. Only `T` and the opaque proof come from the prover as proof-specific calldata. The verifier's ten public inputs are the high then low 128-bit unsigned limbs of **scope, C, D, S, T**, in that order. For each 32-byte string, decode its first and last 16 bytes separately as big-endian integers. No reduction of a 256-bit digest modulo a scalar field is permitted. Every limb is constrained to 128 bits.
 
-The REQUIRED proof is a zero-knowledge argument of knowledge for the following relation. The private witness consists of `K`, the root, threshold, count, and the active entries' kinds, addresses, weights, blinds, slot indices and six siblings each. No signature bytes are private circuit inputs in this profile.
+The REQUIRED proof is a zero-knowledge argument of knowledge for the following relation. The private witness consists of `K`, the root, the uint32 threshold, the uint8 count, and the active entries' kinds, addresses, weights, blinds, slot indices and six siblings each. The count is checked through `S` and is visible from the submitted approval array. No signature bytes are private circuit inputs in this profile.
 
-1. Range-constrain every value to its specified width, including bytes and path bits. Require 1–16 active entries, each with a valid kind, nonzero address, positive weight and slot in 0–63. Active rows form a prefix. Any unused witness rows in a padded representation MUST be zero and contribute nothing.
-2. Recompute `S` from exactly the active, strictly address-ordered entries. Require distinct active slots. For each entry recompute the occupied leaf and all six ordered parents and require the same private root.
-3. Check `1 <= threshold <= sum(active weights)` with ordinary integer arithmetic. The largest possible sum is 1,048,560. Constrain the accumulator and comparison to prevent field wraparound.
+1. Range-constrain every value to its specified width, including bytes and six Boolean slot bits. The count MUST equal the number of active rows, from 1 through 16. Each row has a valid kind, nonzero address, weight in 1–65535, and a distinct slot in 0–63. Active rows form a prefix. Any unused witness rows in a padded representation MUST be zero and contribute nothing.
+2. Use exactly that ordered prefix for all three checks: recomputing `S`, verifying paths and summing weights. Addresses MUST be strictly increasing, including across kinds. For **every** active row start at its tag-`0x01` leaf. Consume its six 32-byte siblings leaf first. At level `j` use tag `0x03` with the current node on the left if slot bit `j` is zero, on the right otherwise. Bit 0 is used first. Each resulting root MUST equal the same private root. Omission of any path or crediting a detached row MUST fail.
+3. Check `1 <= threshold <= sum(active weights)` with ordinary integer arithmetic. The largest possible sum, `16 × 65535 = 1,048,560`, fits 20 bits. The circuit MUST range-constrain the accumulator and comparison to prevent field wraparound.
 4. Recompute and equate `C` and `T` using the exact formulas above. This binds the same secret key and tree to the current policy, request **and** the signer list actually checked by the EVM. Verifying a proof for a different digest, signer list, chain, epoch, account or module MUST fail.
 
 The proof establishes knowledge of the **password-derived key and tree openings**. Honest enrollment derives that key with Argon2id outside the circuit. Possession of copied witness material suffices to prove the statement. The proof does not attest to the user's memory, a fresh KDF evaluation or the identity of the human operating the client.
 
-The module MUST call its pinned verifier with `STATICCALL` and accept only a successful ABI-encoded Boolean true. A deployment MUST publish a content-addressed manifest identifying the relation version, proof system and zero-knowledge variant, curve, proof byte encoding including point validation, compiler/backend versions, circuit artifact, proving and verification key digests, verifier address and bytecode hash, and setup parameters and provenance. It MUST make the proving artifacts available to independent clients. The verifier MUST reject malformed proofs, noncanonical encodings and invalid public inputs. Clients MUST check the manifest against the enrolled content address, the installed verifier address and its deployed code hash, then verify artifact digests before use. Proof bytes are interoperable within that deployment's suite. There is no global verification key for this draft.
+Stage 1 checked an ordered public multiproof in which every disclosed leaf contributes to the final root, each non-root input or intermediate value is consumed exactly once, and disclosed leaves plus proof nodes total at most 256. Here each active row proves one complete private path in the same 64-slot tree. Different rows may share ancestors. The baseline MUST NOT accept a public multiproof as a substitute for this relation. [Stage 1 ordered multiproofs](../erc2429-implementation.md#ordered-multiproofs)
+
+The module MUST call its pinned verifier with `STATICCALL`, copy at most one word of returndata, and accept only success with exactly 32 bytes encoding the unsigned integer 1 (ABI Boolean true). A failed call, a revert, or any other length or value MUST cause the module to revert with `InvalidProof()`, without bubbling verifier revert data. A caller out of gas reverts the transaction.
+
+A deployment MUST publish a content-addressed manifest identifying the relation version, proof system and zero-knowledge variant, curve, proof byte encoding including point validation, compiler/backend versions, circuit artifact, proving and verification key digests, verifier address and bytecode hash, and setup parameters and provenance. It MUST make the proving artifacts available to independent clients. The verifier MUST reject malformed proofs, noncanonical encodings and invalid public inputs. Clients MUST check the manifest against the enrolled content address, the installed verifier address and its deployed code hash, then verify artifact digests before use. Proof bytes are interoperable within that deployment's suite. There is no global verification key for this draft.
 
 ### Module and account interfaces
 
@@ -122,7 +140,7 @@ The Solidity ABI below defines the profile. The account authenticates its manage
 
 ```solidity
 // SPDX-License-Identifier: CC0-1.0
-pragma solidity ^0.8.24;
+pragma solidity ^0.9.0;
 
 /// @notice Deployment-specific verifier for the weighted membership and secret proof.
 interface ISMRVerifier {
@@ -161,6 +179,9 @@ interface ISecretMultisigRecovery {
         bytes signature;
     }
 
+    event PolicyChangeRequested(address indexed account, uint64 indexed targetEpoch, bytes32 commitment,
+                                bytes16 salt, uint48 activateAfter);
+    event PolicyChangeCancelled(address indexed account, uint64 indexed targetEpoch, bytes32 commitment, bytes16 salt);
     event PolicyChanged(address indexed account, uint64 indexed epoch, bytes32 commitment, bytes16 salt);
     event ApprovalsInvalidated(address indexed account, uint64 indexed epoch, uint64 nonce);
     event RecoveryScheduled(address indexed account, bytes32 indexed digest, address indexed newOwner,
@@ -177,18 +198,21 @@ interface ISecretMultisigRecovery {
     error OutsideWindow();
     error ExecutionFailed();
 
-    /// @notice Install a recovery policy for the calling account.
+    /// @notice Initialize the calling account and propose its first policy for delayed activation.
     function onInstall(bytes calldata data) external;
-    /// @notice Retire the calling account's policy and clear its pending request.
+    /// @notice Retire the calling account's policy and clear both queues, retaining its last effective epoch.
     function onUninstall(bytes calldata data) external;
     /// @notice Identify the module as an ERC-7579 executor (type 2).
     function isModuleType(uint256 moduleTypeId) external view returns (bool);
 
-    /// @notice Return the account's epoch, next request nonce and current policy.
+    /// @notice Return the last effective epoch, next request nonce and current policy (zero when inactive).
     function policyOf(address account) external view returns (uint64 epoch, uint64 nonce, Policy memory policy);
+    /// @notice Return the proposed policy and its earliest activation time. All-zero fields mean no proposal.
+    function pendingPolicyOf(address account) external view returns (uint64 targetEpoch, Policy memory candidate,
+                                                                    uint48 activateAfter);
     /// @notice Return the queued digest and execution window. Zero fields indicate an empty queue.
     function pendingOf(address account) external view returns (bytes32 digest, uint48 executeAfter, uint48 executeUntil);
-    /// @notice Return this deployment's recovery delay in seconds.
+    /// @notice Return the delay in seconds for policy activation and recovery execution.
     function delay() external view returns (uint48);
     /// @notice Return the proof verifier for this deployment.
     function verifier() external view returns (address);
@@ -201,62 +225,79 @@ interface ISecretMultisigRecovery {
     /// @notice Clear the matching request after its execution window ends.
     function expire(address account, bytes32 digest) external;
 
-    /// @notice Install a replacement policy for the calling idle account.
+    /// @notice Propose a policy for the calling account or replace its existing proposal, restarting the delay.
     function replacePolicy(Policy calldata replacement) external;
-    /// @notice Veto the matching request and replace the calling account's policy.
-    function cancel(bytes32 digest, Policy calldata replacement) external;
-    /// @notice Advance the calling idle account's nonce and retire outstanding approvals.
+    /// @notice Activate the exact mature proposal when the account has no scheduled recovery.
+    function activatePolicy(address account, uint64 targetEpoch, Policy calldata expected) external;
+    /// @notice Discard the calling account's matching policy proposal.
+    function cancelPolicyChange(uint64 targetEpoch, Policy calldata expected) external;
+    /// @notice Veto only the calling account's matching scheduled recovery.
+    function cancel(bytes32 digest) external;
+    /// @notice Advance the calling active account's nonce when it has no scheduled recovery.
     function invalidateApprovals() external;
 }
 ```
 
 ### Installation, admission and execution
 
-A deployment's delay MUST be an immutable integer from 86,400 through 2,592,000 seconds, inclusive. Seven days is RECOMMENDED for a general-purpose wallet. The execution window is always 604,800 seconds. All times below use `block.timestamp`. The host MUST support module type 2, mode `bytes32(0)` (single CALL, default revert-on-failure), authenticated installation/removal, both lifecycle callbacks, and the two account hook methods above. The module MUST report true for type 2 only. The account MUST restrict `executeFromExecutor` to authorized installed executors and `recoverOwner` to authenticated account self-calls. The module MUST never accept a caller-specified selector, execution mode, value, target or arbitrary recovery calldata. [ERC-7579 modes and encoding][modes]
+The immutable deployment delay `d` MUST be 86,400–2,592,000 seconds inclusive. Seven days is RECOMMENDED for a general-purpose wallet. Both policy proposals and recoveries use `d`. A scheduled recovery has a further 604,800-second execution window. Use `now = block.timestamp`. Compute deadlines in wide integers and reject a transition if a stored time would exceed `uint48`. Epoch and nonce increments MUST reject `uint64` overflow. No clock or counter wraps.
 
-The hook MUST expose the actual current managed owner and replace its authority, including all account validation paths that use that owner. Compatible hosts MUST invalidate the policy (uninstall or rotate, cancelling any pending request) atomically when the managed owner is changed by other means. The wallet MUST disclose independent authorities that survive the hook, such as another installed executor or the underlying EIP-7702 key. Module calls and external hooks MUST be guarded against same-account reentrancy, including management and lifecycle callbacks during finalization.
+The host MUST support ERC-7579 module type 2, mode `bytes32(0)` (single CALL with default revert-on-failure behavior), authenticated module management, both lifecycle callbacks, and the two account hook methods. The module MUST report true only for type 2. The host MUST restrict `executeFromExecutor` to authorized installed executors and `recoverOwner` to authenticated account self-calls. The hook MUST change the actual managed authority on all validation paths that use it. While this module is installed, any change of that owner outside this recovery flow MUST atomically uninstall the module and invoke its cleanup callback before the new owner can use it. This prevents the old owner's guardian policy from surviving an independent owner change. The wallet MUST disclose independent powers that survive rotation, including the underlying EIP-7702 key. [ERC-7579 modes and encoding][modes]
 
-Per account, retain an installation flag, a persistent last policy epoch, the next nonce, current `Policy`, and either no pending request or `(D, executeAfter, executeUntil)`. Initially all fields are zero. Public actions on an active policy MUST require both successful module initialization and current installation according to the host's `isModuleInstalled(2, module, "")`. In this profile the additional context is empty. A zero pending digest denotes no request, so scheduling MUST reject the reserved digest zero. Define the following transitions:
+**State and authority.** Each account has a local installation flag, last effective epoch `e`, next recovery nonce `n`, active policy, one pending **policy change** `P = (targetEpoch, candidate, activateAfter)`, and one pending **recovery** `R = (D, executeAfter, executeUntil)`. Initially all are zero. The two queues are independent. Their views return all-zero fields when empty. The all-zero policy is inactive. An effective epoch identifies at most one active commitment for that account, module and chain. Only activation and successful finalization increment `e`. Uninstall retains `e`, including when a bootstrap proposal was never activated.
 
-| Operation | Preconditions | Atomic effects |
+Account management and lifecycle calls use `msg.sender` as the account. The host MUST perform authenticated installation/removal and its respective successful callback atomically. All other mutating actions require the local installation flag and the host's `isModuleInstalled(2, module, "")` to return true for that account. The integration MUST prevent same-account reentry to **every** mutating entry point, including management and lifecycle callbacks, throughout each transition. Views MUST remain read-only. A finalizer MUST still perform installation and owner readbacks while holding the guard.
+
+**Policy proposals.** A candidate and a signed successor MUST each have a nonzero commitment and salt. If an active policy exists, both fields MUST differ individually from their corresponding active fields. Clients MUST generate fresh salts and leaf blinds for each policy and test the kit for its target epoch. The chain cannot check a candidate's private opening. A proposal targets `e + 1` and starts a new delay. Queueing, replacing or withdrawing it preserves `e`, `n` and the effective policy. Clients MUST confirm actual activation via `policyOf` before treating a new kit as current. A monitoring wallet SHOULD alert its owner to proposals during the delay. The module MUST enforce the following transitions.
+
+| Operation | Preconditions | Atomic effects and module events |
 | --- | --- | --- |
-| Install | Account calls `onInstall` while uninstalled with `abi.encode(Policy)` and a valid new policy. | Set installed. Advance epoch by one, set nonce zero, store policy, emit `PolicyChanged`. |
-| Replace | Installed calling account, no pending request. | Advance epoch, reset nonce, store valid replacement, emit `PolicyChanged`. Also enables recovery after a veto that disabled it. |
-| Invalidate unsigned or unsubmitted attempts | Installed calling account, active policy, no pending request. | `invalidateApprovals` advances nonce by one. Emit `ApprovalsInvalidated` with the new nonce. |
-| Schedule | Installed active account, no pending request, matching epoch and nonce, `now <= validUntil`, valid successor, valid signatures and proof. | Advance nonce by one. Store `(D, now + delay, now + delay + 604800)`. Emit `RecoveryScheduled`. Existing owner remains in control. |
-| Cancel | Installed calling account, a nonempty pending request and its exact digest. Allowed until a finalize or expiry clears it. | Clear pending. Advance epoch, reset nonce, and store a valid replacement or the all-zero policy to disable recovery immediately. Emit `RecoveryCancelled` and `PolicyChanged`. |
-| Finalize | Installed active account. Recompute `D` from supplied request under the current domain, match pending digest and current epoch, and require `executeAfter <= now <= executeUntil`. | Consume pending. Advance epoch, reset nonce, store the exact signed successor and execute the fixed owner rotation below, atomically. Emit `RecoveryFinalized` and `PolicyChanged` on success. |
-| Expire | Nonempty pending request, exact digest, `now > executeUntil`. | Clear pending and emit `RecoveryExpired`. The nonce consumed at scheduling stays consumed. The same policy can authorize a fresh attempt. |
-| Uninstall | Account removes this module and calls `onUninstall` with nonempty data `hex"01"`. | Clear installation, pending, policy and nonce. Retain the last epoch across deletion and reinstallation. Emit `RecoveryCancelled` for any cleared request and `PolicyChanged` with that epoch and zero policy. |
+| Install | Authenticated host calls `onInstall(abi.encode(candidate))` while locally uninstalled. The candidate is valid. | Set installed with inactive policy and nonce zero. Queue `P` for `now + d`. Emit `PolicyChangeRequested`. Bootstrap cannot admit a recovery before activation. |
+| Propose or replace | Installed calling account invokes `replacePolicy(candidate)` with a valid candidate. May have an active policy, an earlier proposal, or a scheduled recovery. | Discard any previous `P` and emit `PolicyChangeCancelled` for it. Queue the new `P` at `e + 1` for `now + d` and emit `PolicyChangeRequested`. Preserve `R`. This operation also enables proposing again after cancelling bootstrap. |
+| Cancel policy change | Calling account invokes `cancelPolicyChange(targetEpoch, expected)`. A `P` exists and the target epoch, commitment and salt match exactly. | Clear only `P`. Emit `PolicyChangeCancelled`. |
+| Activate policy | Anyone calls `activatePolicy(account, targetEpoch, expected)`. The pending identity matches as above, `targetEpoch == e + 1`, `now >= activateAfter`, and `R` is empty. | Install the exact candidate at its target epoch, reset `n = 0`, clear `P` and emit `PolicyChanged`. Every prior effective-epoch approval is now unusable, including one signed at nonce zero. |
+| Invalidate approvals | Installed calling account has an active policy and empty `R`. | `invalidateApprovals()` increments `n`, emits `ApprovalsInvalidated` with the new nonce, and preserves `P`. |
+| Schedule | Active policy, empty `R`, request matches the effective `e` and `n`, `now <= validUntil`, valid signatures, proof and signed successor. Both counters can advance. | Increment `n` once. Store `R = (D, now + d, now + d + 604800)` and emit `RecoveryScheduled`. Preserve `P` and the current owner. |
+| Veto recovery | Installed calling account invokes `cancel(D)` for its exact nonempty `R`. | Clear only `R` and emit `RecoveryCancelled`. Its nonce stays consumed. Preserve the policy, epoch and any `P`. |
+| Expire recovery | Anyone calls `expire(account, D)` for the exact stored digest with `now > executeUntil`. | Clear only `R`, emit `RecoveryExpired`, and leave the consumed nonce, active policy and `P` intact. |
+| Finalize | Anyone supplies the scheduled request. Recompute `D` in the current domain. It MUST equal the stored digest in `R`. The current epoch MUST equal the signed epoch and `executeAfter <= now <= executeUntil`. | Consume `R`, discard any `P`, activate the **signed successor** at `e + 1`, reset `n = 0`, and rotate the owner as specified below. The recovery has already waited `d`. Emit `PolicyChangeCancelled` for any discarded candidate, then `RecoveryFinalized` and `PolicyChanged`. |
+| Uninstall | Authenticated host removes the module and calls `onUninstall(hex"01")` while locally installed. | Clear installation, active policy, nonce and both queues; retain `e`. Emit `PolicyChangeCancelled` for any discarded candidate, `RecoveryCancelled` for any cleared recovery, then `PolicyChanged` with the retained epoch and the zero commitment and salt. Reinstallation always starts a fresh bootstrap delay. |
 
-A valid new policy has a nonzero salt and commitment. On replacement or succession the module MUST also reject reuse of either field from the active policy. An honest client MUST reblind the tree and rederive the key under a fresh salt on every rotation. If the password may have been guessed or exposed, the client SHOULD choose a different password. The all-zero veto needs no prepared kit. Only the client can test the next opening and recoverability of the privately selected threshold.
+A mature proposal never activates automatically. While `R` exists, activation MUST revert even if the proposal is mature or the recovery window has elapsed. Expiry requires an explicit `expire`. Before scheduling, an old-policy recovery and a mature proposal can race. Activation first retires the old epoch; scheduling first reserves the recovery window. A candidate proposed before or after scheduling cannot displace that recovery. Owner veto and authenticated uninstall remain available. The scope is key **loss**. While the live key is stolen, its holder can drain the account, veto a recovery, uninstall the module or submit another proposal. The bootstrap delay gives observers time to react, but an account without an active policy has no guardian recovery during that interval.
 
-At scheduling the module MUST check that `newOwner` is nonzero, differs from the current managed owner, account and module, and that the request's `(nextCommitment,nextSalt)` passes the new-policy checks. It MUST reject an epoch or nonce that cannot advance. Invalid calls, including insufficient signatures and failed proof checks, MUST revert with no persistent state change. Expired unsubmitted signatures cannot be scheduled. If a valid unsubmitted request leaks before its deadline, the owner can invalidate its nonce or replace the policy. After an exposed failed or expired attempt a client with account access SHOULD rotate the policy. A locked-out owner MAY retry with fresh approvals using the current nonce. A stranger's invalid transaction cannot burn an epoch or force a password change.
+**Admission and cancellation.** Scheduling MUST reject the reserved zero digest and a `newOwner` equal to zero, the account, module or current managed owner. The request's `nextCommitment` and `nextSalt` designate its successor at the next epoch. A guardian who has released a signature and changes their mind SHOULD notify the owner promptly. The account can invalidate the entire current nonce before scheduling or veto the matching digest after scheduling. A vetoed or expired request needs fresh approvals at the currently effective nonce. [Guardian consent and request identifier](#guardian-consent-and-request-identifier)
 
-At finalization the stored digest authenticates the original nonce and admission deadline. The module MUST NOT require that original nonce to equal the **already advanced** next nonce, reapply the admission deadline, or recheck mutable ERC-1271 authorizations. It MUST call only:
+**Atomic host call.** The stored digest authenticates the admitted nonce and admission deadline. Finalization MUST NOT require the original nonce to equal the advanced next nonce, reapply `validUntil`, or recheck mutable signatures. A changed chain ID changes the EIP-712 domain and prevents finalization of the old digest there; expiry or owner veto can still clear it by stored digest. Mode, target, selector and zero value are fixed. For the host `account` at `request.account`, the module MUST execute only:
 
 ```solidity
 bytes memory action = abi.encodeCall(ISMRAccount.recoverOwner, (request.newOwner));
 account.executeFromExecutor(bytes32(0), abi.encodePacked(address(account), uint256(0), action));
 ```
 
-The host MUST revert if it cannot perform the rotation. The module MUST check after the call that `recoveryOwner() == request.newOwner` and that it remains installed. A malformed readback, execution failure or violated postcondition MUST revert the entire transaction, restoring the pending request and old policy. A correctly admitted request can be finalized by another relayer until the execution window closes. A successful recovery immediately retires the old policy. Normal account transactions continue throughout a pending recovery.
+Before handing control to the host the module MUST provisionally apply the finalization effects under its guard. The host MUST revert on any failed inner call. The module MUST propagate a host revert and MUST NOT catch or convert failure into successful finalization. After the call it MUST require valid readbacks of `recoveryOwner() == request.newOwner` and continued module installation. Failure of the call, either readback or any postcondition MUST revert the entire finalization, including the owner change, effective policy, epoch and nonce updates, both queues, and events. A direct finalization transaction therefore reverts in full. An enclosing smart account that catches the revert can commit unrelated work, but none of the failed recovery’s effects can persist. A relayer can supply too little gas for the forwarded call, including under the EVM's 63/64 forwarding rule. On failure the exact request retains its original window and any competing proposal remains queued. Another relayer can retry without new approvals. Atomic rollback supplies this guarantee without a pre-call `gasleft()` threshold. Normal account transactions continue through the delay. [Stage 1 execution and account integration](../erc2429-implementation.md#execution-and-account-integration)
 
-The interface errors identify invalid phase or installation (`InvalidState`), policy (`InvalidPolicy`), request fields or digest (`InvalidRequest`), guardian checks (`InvalidApproval`), proof (`InvalidProof`), time bounds (`OutsideWindow`) and host execution (`ExecutionFailed`). A module SHOULD use these errors for corresponding failures. Error precedence has no consensus significance.
+A failed transition MUST leave state unchanged. Implementations SHOULD use `InvalidState` for a phase, installation, reentry or exhausted state counter, `InvalidPolicy` for a candidate or candidate-identity mismatch, `InvalidRequest` for request fields or digest, `InvalidApproval` for signer failures, `InvalidProof` for verifier failure and `OutsideWindow` for a time bound or unrepresentable deadline. `ExecutionFailed` describes a locally detected unsuccessful host postcondition. A host revert propagates; out-of-gas need not return an encoded error. The exact wallet and verifier failure rules above take precedence over this general error guidance. The order of independent precondition checks is unspecified.
 
 ## Rationale
 
 ### Why approvals are public in the baseline
 
-A guardian signature and a Merkle opening answer different questions. The signature authorizes a particular new owner and successor policy. The opening establishes that this signer has weight in the policy. Checking the signature in the EVM lets a guardian use its existing contract wallet, including a wallet whose quorum or passkey can change. Proving the opening privately keeps even the signing guardian's weight and slot out of calldata. Each friend receives the same typed request. Their signing experience is independent of which other friends ultimately participate. [ERC-1271][erc1271]
+A wallet signature authorizes a new owner and successor policy. A private Merkle opening establishes that this signer has weight. Checking the signature in the EVM accommodates contract wallets whose quorum or passkey can change. Stage 1 published an `Approved` event for each guardian before execution and later disclosed participating leaves, weights and proof nodes. The successor gathers signatures offchain and publishes them together at scheduling. [ERC-1271][erc1271] · [Stage 1 disclosure](../erc2429-implementation.md#security-considerations)
 
-Three alternatives illuminate the choice.
+| Phase | Who learns what in the baseline |
+| --- | --- |
+| Invitation | Each recipient sees the chain, module, account, epoch, nonce, proposed owner, successor commitment and salt, admission deadline, their own signing details and reply route. They can infer their selection. The requester already knows the roster. With individual encrypted invitations, transport observers can still correlate endpoints, times, sizes and replies. |
+| Signing and collection | The requester learns who replied, the wallet kind, signature and receipt time. A wallet service may see the signing prompt. The signature binds the digest `D` and its admission deadline. It records no signing timestamp. The protocol emits no transaction or event at signing. A chosen relayer or simulation service receiving the batch can see its contents before broadcast. |
+| Scheduling | A public mempool can expose the batch before inclusion. Transaction calldata reveals the exact signer count, addresses, kinds, signature bytes, proof, request-bound tag `T` and full request, including its successor commitment and salt. Anyone can derive the request digest `D` and signer-list hash `S`. Successful scheduling logs `D`, the account, new owner and execution window. Observers see the transaction sender, visible relay or sponsor, block time, fees and gas used. Reverted transactions can still expose their calldata. |
+| Finalization | The finalizer resubmits the request. Its digest links the public owner and policy change to the earlier batch. The finalizer, timing and transaction gas are visible. Finalization asks for no new signatures or openings, and the schedule data remains public. |
 
-- **Public multiproof.** Publishing participating leaves and Merkle siblings is easier to implement and requires no SNARK for membership. It discloses more policy data and still needs a separate, replay-safe secret proof. The original proposal published an execution-secret derivative, root and used leaves. [ERC-2429 execution][old-exec]
-- **Private signatures (“solution C”).** An optional future profile can hide even the approving addresses. Use a separately enrolled module/domain, no public approval array or signer hash, and one fixed-size, padded proof. Its public inputs can be scope, policy commitment, request digest and a secret-keyed tag on the request. The private witness adds the selected public keys and signatures to the baseline witness. The circuit derives each enrolled address from its key, validates its signature on the exact digest, checks distinct signers and slots, and sums the weights of valid active rows. For secp256k1 this introduces non-native curve arithmetic and address derivation. A native P-256 credential needs a new leaf schema and full WebAuthn context verification. The profile cannot substitute a private signature for arbitrary live ERC-1271 code and its current state. Proving state-dependent contract execution would need an authenticated state root, block choice and separate validity rules. This extension is a design target without an assigned ABI or interchangeable verification key. A wallet seeking signer anonymity would enroll directly in that profile. [Wallet-team privacy discussion][abc] · [ERC-1271][erc1271] · [WebAuthn][webauthn]
-- **One-time keys and blinded approvals.** An enrolled, unlinkable signing key or a contract-wallet credential authorizing a blinded request could move signature checking outside the main circuit. Registering and delivering the deblinding material adds a credential lifecycle. A public certificate binding the wallet to the one-time key can relink it. A plain hash of an approval establishes neither signer authority nor membership. The baseline keeps one signing policy per guardian.
+Each private invitation can use an independently authenticated channel. Offchain message and kit padding can limit size-based inference. Choosing an independent relayer can reduce links to the requester. Onchain observers can count and identify every submitted signer. The baseline admits only real approvals and has no dummy-signer padding or public-multiproof fallback. The Stage 1 public multiproof rules are described under [Zero-knowledge statement](#zero-knowledge-statement).
 
-Miguel Mota's Magicians post and its replies document address-book Merkle proofs, the password, and configuration changes. Vitalik suggested weighted Merkle branches and later a flat list of leaf hashes in the PR. The explicit A/B/C labels appear in Luozhu's later account of wallet-team discussions: A uses ERC-1271, B uses stealth addresses, C hides approving signatures with a SNARK. A weighted threshold and a password-bound proof are this proposal's elaboration of C. [Magicians thread][forum] · [Vitalik on Merkle branches][v-branch] · [Vitalik on leaf hashes][v-list] · [A/B/C account][abc]
+#### Private-signer extension (“solution C”, non-normative)
+
+An optional future profile could hide the identities and count of approving signers onchain. It would require separate enrollment, a distinct module and EIP-712 domain, and a distinct verifier and verification key. A fixed-size padded proof would replace the public approval array and public signer-list hash. Its circuit would verify each active signature over the exact request digest, derive its enrolled address, check distinct signers and slots, and sum only fully verified rows. The public inputs could include the scope, policy commitment, request digest and a secret-keyed tag. A private signature alone cannot authenticate arbitrary live ERC-1271 code or its mutable state. This profile has no assigned ABI, proof format or baseline fallback. [Wallet-team privacy discussion][abc] · [ERC-1271][erc1271]
+
+One-time keys or blinded approvals also introduce a credential lifecycle. A public certificate binding a wallet to a one-time key can relink it. The Magicians discussion and ERC-2429 PR cover address-book proofs, weights and the password. Luozhu's later wallet-team account describes the A/B/C alternatives and credits the hidden-signature idea to Vitalik. The weighted password-bound construction is this draft's elaboration. [Magicians thread][forum] · [Vitalik on Merkle branches][v-branch] · [Vitalik on leaf hashes][v-list] · [A/B/C account][abc]
 
 ### Passwords, proofs and cost
 
@@ -287,57 +328,67 @@ On a chain using EIP-1108 pricing, a BN254 pairing call with four pairs costs 18
 
 ### Optional request transport over Logos Messaging
 
-Logos Messaging, formerly Waku, can carry invitations and replies. For example, use a common content topic `/secret-recovery/1/invite/proto`. Encrypt and authenticate one payload per friend with a previously established contact key or one-to-one encrypted chat. Inside it put the typed request, module and chain, admission deadline, and a fresh private reply route. Send the signature privately to the requester. A wallet address or ENS name alone cannot supply an authenticated encryption endpoint. The message needs no roster, witness, or guardian weight. [Naming announcement][logos-name] · [Logos Messaging][logos] · [Encryption model][logos-faq]
+Logos Messaging, formerly Waku, can carry invitations and replies. For example, use a common content topic `/secret-recovery/1/invite/proto`. Encrypt and authenticate one payload per friend with a previously established contact key or one-to-one encrypted chat. Include the typed request and domain, the recipient's own signer address and kind, the admission deadline, and a fresh private reply route. Send the signature privately to the requester. A wallet address or ENS name alone cannot supply an authenticated encryption endpoint. The message needs no roster, witness, or guardian weight. [Naming announcement][logos-name] · [Logos Messaging][logos] · [Encryption model][logos-faq]
 
 Where enabled, RLN limits publication under a membership credential. It does not authenticate a recovery or limit offline password guesses. Store can help an offline guardian catch up during a provider's retention period. Delivery and long-term retention are best-effort. Retry privately or use another contact channel before the signature deadline. A common topic hides recipient-specific routing labels, but service peers and observers can still correlate topic interests, PeerIDs, times, sizes and replies. Pad or stagger messages where practical. The encrypted kit needs its own durable storage. [RLN and Store][logos-protocols] · [Topic privacy][logos-topics] · [Store handler][logos-store]
 
 ## Backwards Compatibility
 
-- **ERC-2429.** The closed PR never merged. Its commitment, password hash chain, signature message, ENS lookup timing and arbitrary-call execution differ. A current owner can enroll a fresh policy in the new module, check its backup, and retire the old recovery authority using the account's authenticated controls. An ERC-2429 root or approval alone cannot migrate an account after key loss. [PR and disposition][old-pr] · [Original setup][old-setup] · [Original execution][old-exec] · [Prototype ENS path][status-ens]
+- **ERC-2429.** The closed PR never merged. Its commitment, password hash chain, signature message, ENS lookup timing and arbitrary-call execution differ. A current owner can enroll a fresh policy in the new module, check its backup, confirm activation of the successor commitment after the delay, and then retire the old recovery authority using the account's authenticated controls. An ERC-2429 root or approval alone cannot migrate an account after key loss. [PR and disposition][old-pr] · [Original setup][old-setup] · [Original execution][old-exec] · [Prototype ENS path][status-ens]
 - **ERC-7093.** A wallet can present a common start/cancel/execute experience. This profile does not implement the ERC-7093 ABI or an address membership oracle. An adapter serving real guardian arrays would disclose the protected policy. [ERC-7093][erc7093] · [Account interfaces][r7093-src]
 - **ERC-7579 and ERC-4337.** The executor uses a compatible, preinstalled account hook. ERC-7579 defines module installation and execution but supplies no universal owner setter. A wallet with another recovery module, validator format, or multiple signing principals needs an explicit account-side integration and a policy for retiring overlapping recovery powers. A relayer can pay for a direct call or submit it in the execution phase of its own authorized ERC-4337 UserOperation, optionally sponsored by a paymaster. The lost account need not validate a UserOperation to start recovery. Its EntryPoint nonce is independent. ERC-4337 is a host dependency via ERC-7579. The recovery message and ABI have no UserOperation fields. [ERC-7579][erc7579] · [ERC-4337][erc4337] · [ZK Email integration example][zk-action]
 - **EIP-7702.** A delegated EOA can enroll while its key is available if its delegate implements the required host interfaces, authenticates initialization, and stores authority in that EOA's context. Use the EOA address as the account. Recovery changes the delegate-managed owner. The original EOA key retains power to originate transactions, replace the delegate or clear delegation. Past key loss cannot authorize initial delegation. An application cannot use this module to revoke a stolen protocol-level EOA key. [Delegation and initialization][eip7702]
-- **Multiple chains.** Each chain needs a separate installation, salt, kit, commitment, approvals and completed recovery. Equal account or module addresses on two distinct chain IDs do not make their requests interchangeable. Forks maintaining the same chain ID and identical state can replay pre-fork approvals. A chain-ID change also changes scope and can require an owner-authorized re-enrollment. This profile provides no bridge or automatic synchronization.
+- **Multiple chains.** Each chain needs a separate installation, salt, kit, commitment, approvals and completed recovery. Equal account or module addresses on two distinct chain IDs do not make their requests interchangeable. Forks maintaining the same chain ID and identical state can replay pre-fork approvals. A chain-ID change makes the prior policy opening unusable in the new scope. Restoring recovery on that chain requires owner-authorized enrollment with a fresh local kit. A holder who has already lost the owner key needs another prearranged authority. This profile provides no bridge or automatic synchronization.
 
 ## Test Cases
 
-The public fixture uses chain 1, epoch 7, nonce 2, three guardians, and threshold 8. Slots 17 and 3 approve, in address order, with weights 3 and 5. Slot 60 has weight 2 and abstains. The test password includes leading and trailing spaces and a combining accent. Production secrets and blinds need independent generation. Full inputs, siblings, both policies and ten public input limbs are provided in the [test vector](./reference/vectors.json).
+The public fixture uses chain 1, epoch 7, nonce 2 and threshold 8. In ascending signer-address order, slot 17 (kind 0, weight 3) and slot 3 (kind 1, weight 5) meet the threshold exactly. Slot 60 (weight 2) abstains. The test password includes leading and trailing spaces and a combining accent. The JSON includes both policies, the two leaf-first paths, domain and struct hashes, and all ten decimal public-input limbs. The passwords and blinds are public test data. [Full fixture](../reference/vectors.json)
 
-| Output | Expected hexadecimal bytes |
+| JSON field | Expected bytes |
 | --- | --- |
-| Argon2id output `M` | `db9d5ccd871f255112c7da95ef746714a5125686b1ee9c0af00dedf94a788d3c` |
-| Current tree root | `285aec09249557faee961640fa547721333a4da432f80090058933bed778ec4e` |
-| Commitment `C` | `71dfc97aed5fa923ab3e1a8cb3b97961fa4508c59632516f2793a4eb87bf4490` |
-| Recovery digest `D` | `347c82469d980e4d2a248446bdd727d1778a2893844a6ff0b27b1d3bbcc0082d` |
-| Signer digest `S` | `cab11e826e1ebe9d33abc6f3b15ccd0f615d7b85710bc6a7e802746a9d9e5eff` |
-| Request-bound tag `T` | `cd5fb2fef8423f4ac20d9939748f52dc6b882dd0240d3d17c47771a7c6f70587` |
+| `master` | `0xdb9d5ccd871f255112c7da95ef746714a5125686b1ee9c0af00dedf94a788d3c` |
+| `root` | `0x285aec09249557faee961640fa547721333a4da432f80090058933bed778ec4e` |
+| `commitment` | `0x71dfc97aed5fa923ab3e1a8cb3b97961fa4508c59632516f2793a4eb87bf4490` |
+| `request.nextCommitment` | `0x50db3c820751b889fcbe8b8b146c5cc26ea4a5a1d5db68e9ef686987e00b6571` |
+| `eip712.digest` | `0x347c82469d980e4d2a248446bdd727d1778a2893844a6ff0b27b1d3bbcc0082d` |
+| `signersHash` | `0xcab11e826e1ebe9d33abc6f3b15ccd0f615d7b85710bc6a7e802746a9d9e5eff` |
+| `tag` | `0xcd5fb2fef8423f4ac20d9939748f52dc6b882dd0240d3d17c47771a7c6f70587` |
+| `replacementWithoutRecovery.oldApprovalDigest` | `0x176b2c3621b33f44ef23d149713a35e1b3a6132197131f1ac303335cb552a531` |
+| `replacementWithoutRecovery.epochOnlyDigestControl` | `0x21543de09da65c17256753911aa88f09f99f7c53ebd10df6b282b633094c8dce` |
 
-Additional conformance cases for a module and verifier implementation follow. These are expected outcomes, separate from the executed client vectors.
+The separate `replacementWithoutRecovery` fixture starts at epoch 7, **nonce 0**. Its active commitment changes from `commitment` to `request.nextCommitment` upon activation of a replacement at epoch 8, again at nonce 0. No recovery is scheduled or finalized. The first digest belongs to the old request. The second changes only the epoch to isolate its effect on the signed digest. It reuses the now-active successor commitment, which disqualifies it as a new request. At epoch 8 the module must reject the old request. A new recovery requires fresh consent and a proof for the new active policy.
 
-| Input or transition | Expected result |
+The following are conformance cases for a future module, host and verifier. The Python fixture exercises encodings and private paths. It supplies no EVM signatures or SNARK proof bytes.
+
+| Case | Required outcome |
 | --- | --- |
-| Active weights 3 and 5 against threshold 8, valid openings, signatures and proof | Schedule exactly once, advance nonce 2 to 3. |
-| Same signer twice, including across kinds, reversed order, unknown kind, or combined weight 7 | Reject, with the account still idle and nonce 2. |
-| Substitute a path, weight, digest limb, wrong sibling side, out-of-range limb or different public signer list | Reject proof. No state change. |
-| Change new owner, successor salt/commitment, deadline, chain, module, account, epoch or nonce in a signed request | Original approvals and proof cannot admit changed request. |
-| ECDSA with high s, zero signer, or ERC-1271 revert, empty return or wrong magic | Reject admission. |
-| Contract guardian approves at scheduling and revokes during delay | Stored request remains executable. An owner veto supersedes it. |
-| Schedule at `validUntil`, finalize at `executeAfter - 1`, then at `executeAfter` | Admission succeeds at the boundary. First finalize reverts. Second succeeds if all host checks pass. |
-| Cancel with zero policy after scheduling, then replay the old proof | Cancel disables recovery immediately. Replay fails. A new installation or replacement uses a higher epoch. |
-| Finalize at `executeUntil` or expire at `executeUntil + 1` | Finalization is permitted at the first boundary. After expiry, retry requires a new nonce and fresh signatures. |
-| Owner hook reverts or succeeds without changing the owner | Entire finalization reverts. Old policy and pending request persist for retry. |
-| Two relayers race or old approval survives uninstall/reinstall | At most one copy schedules. Reinstallation cannot revive a previous epoch or pending request. |
+| Install, then try to schedule before activation | The policy is pending. Scheduling and activation at `activateAfter - 1` fail. In the absence of a recovery, anyone can activate the matching candidate at `activateAfter`. |
+| Withdraw a bootstrap proposal, propose again, or uninstall/reinstall | Withdrawal leaves no active authority. Each new proposal waits the full delay. Uninstall retains the last effective epoch and clears both queues. Old approvals do not revive on reinstall. |
+| Replace a policy while idle at nonce zero | Queueing preserves the effective policy and approvals. Activating the replacement changes the epoch even at the same numeric nonce. The original signed request and proof fail. |
+| Propose, then schedule under the active policy, or propose after scheduling | Both queues coexist. Even a mature proposal cannot activate while the recovery is queued, including after its window until explicit expiry. Replacing or withdrawing the proposal preserves the scheduled request and its times. |
+| Invalidate approvals, veto a queued digest, or expire it | Invalidation while idle advances the nonce. While a recovery is queued, invalidation fails. Veto of its exact digest or permissionless expiry after its window clears only the recovery, preserves the proposal, and leaves the nonce consumed. |
+| Schedule the main fixture with valid proof and signatures, including two relayers racing | Exactly one admission consumes nonce 2 and sets it to 3. Finalization activates the signed successor, clears both queues, advances the epoch to 8 and resets the nonce to zero. |
+| Change the chain, module, account, epoch, nonce, new owner, successor commitment, successor salt or deadline | The original approvals and proof cannot authorize the changed context or request. |
+| Duplicate address across kinds, duplicate slot, reversed signer order, unknown kind, or a seventeenth signer | Reject even if including that entry would reach the threshold. Reject enrollment when a threshold is reachable only by using a seventeenth weight. |
+| Missing path, wrong side, modified sibling or weight, detached row, underweight subset, changed signer hash or changed public limb | Reject the proof. Each row needs one valid six-level opening to the common root. Their combined weight must meet or exceed the threshold. |
+| Kind 0 compact signature, zero or out-of-range scalar, high `s`, bad `v`, zero or different recovered address | Reject the approval. |
+| Kind 1 returns canonical current magic, then changes policy after admission | Accept valid consent at schedule time. Later wallet state does not change the queued authorization. Revert, legacy-only support, wrong magic, nonzero padding, or a short or long return at admission must fail. |
+| Pinned verifier reverts or returns fewer or more than 32 bytes, zero, or 2 | Reject without consuming the nonce. Only a canonical ABI word encoding true can admit a proof. |
+| Admission at `validUntil` or one second later | Accept at the inclusive deadline if the remaining checks pass. Reject later. A queued request keeps its execution window after the admission deadline. |
+| Finalize at either endpoint of the execution window, just before, or just after | Both endpoints are inclusive. Reject outside the window. Expiry is permitted only after `executeUntil`. Reject a transition with an unrepresentable time or counter. |
+| Host call fails, exhausts gas or returns without setting the owner, or installation readback fails | Roll back the whole finalization. Preserve the old owner, effective epoch, post-scheduling nonce, policy and both queues with their original times. Emit no finalization events. A retry with sufficient gas and a conforming host can succeed within the same window. |
 
 ## Reference Implementation
 
-The [Python generator](./reference/vectors.py) constructs both policies and checks membership paths, threshold equality, underweight subsets, ordering, forged openings and request/domain changes. The [kit example](./reference/kit.py) serializes, encrypts and restores the directory, then rejects tampering, context changes, inconsistent policies and malformed records. With Python 3, libargon2 and PyCryptodomex installed, run these commands from the draft directory:
+From the repository root, run the following with Python 3, libargon2, PyCryptodomex and solc 0.9.0. The first command compares freshly generated output with the published JSON. The kit example exercises active and prospective restores, commitment checks, malformed inputs and authentication failures. [Vector generator](../reference/vectors.py) · [Kit example](../reference/kit.py)
 
 ```sh
-python3 -B reference/vectors.py | diff - reference/vectors.json
-python3 -B reference/kit.py
+python3 -B docs/reference/vectors.py | diff -u docs/reference/vectors.json -
+python3 -B docs/reference/kit.py
+solc docs/reference/ISecretMultisigRecovery.sol
 ```
 
-Both commands passed. An independent Node.js Argon2id and ethers EIP-712 calculation matched the policy commitments, typed digest, paths, tags and public limbs. A second ChaCha20-Poly1305 implementation authenticated the kit envelope. The [Solidity interfaces](./reference/ISecretMultisigRecovery.sol) compiled with solc 0.8.30 (`73712a01`) without diagnostics. The sketch contains no executable account module, proving circuit, generated proving keys or verifier. Signature checks, lifecycle transitions, end-to-end EVM execution, proving latency and total recovery gas have not been tested. The circuit relation and state-machine cases above specify what those implementations need to verify.
+Both Python checks passed. The three Solidity interfaces compiled with solc 0.9.0 (`e1c1dafd`) without diagnostics. The typed-data digests were also reproduced independently with Foundry's ABI and Keccak commands. The reference supplies an ABI and executable client encodings. End-to-end execution, verifier soundness, proving latency and total recovery gas still need a concrete successor module, host and proof suite. [Solidity interfaces](../reference/ISecretMultisigRecovery.sol)
 
 ## Security Considerations
 
@@ -347,11 +398,11 @@ Both commands passed. An independent Node.js Argon2id and ethers EIP-712 calcula
 
 **Request phishing and social engineering.** Anyone can send a plausible invitation. The password proof is checked on chain after signatures have been collected. Receiving a correctly formatted request provides no evidence of the sender's identity or knowledge of the password. A guardian should contact the person using independently known details and compare the account, chain, new owner and request digest over that channel. A link in the invitation cannot establish its own authenticity. Show readable authorization fields and the module identity, with no seed phrase, login password or blind-signing prompt. A passkey origin check authenticates a site, while the person still needs to understand the requested new owner. An ENS label is a convenience for enrollment. The pinned address determines which wallet has weight. [WebAuthn][webauthn] · [ENS][erc137]
 
-**Privacy over time.** A storage observer sees enrollment timestamps, salts, policy changes, requests, outcomes and the replacement owner. Calldata and pending transactions expose all participating addresses and signature encodings, including data a contract wallet or authenticator chooses to include. Reverted and cancelled transactions can remain public. Friends can later inspect the batch and learn who else approved, although each initial invitation contained no roster. Reused addresses link rounds, and the union of several signing subsets may identify the whole group. Rotation and new blinds do not erase prior disclosures. Contact hints, sizes and routing metadata can also identify friends. Private forwarding and padding limit some observations. Neither mechanism guarantees anonymity. [Logos topic privacy][logos-topics]
+**Privacy over time.** Enrollment and policy changes expose the account, commitments, salts and transaction timing. ENS lookup providers may see queried names. The scheduling batch lets guardians learn who else signed and may expose wallet-specific identifying data in signatures. If everyone signs, every guardian address is visible. Reusing addresses can link rounds, and successive subsets can identify the full roster. Veto, expiry and policy rotation leave past calldata available. The chain learns no individual weights, threshold or Merkle paths from the proof. Social context, routing metadata and what signers disclose can still identify abstaining friends. [Disclosure by phase](#why-approvals-are-public-in-the-baseline) · [Logos topic privacy][logos-topics]
 
 **Delay, front-running and denial of service.** Install independent monitoring if the veto is meant to protect an unattended account. A lost key cannot cancel. A copied valid transaction can start the clock earlier than its relay operator intended, but cannot redirect the signed recovery or collect a protocol reward. Concurrent successful attempts compete for the same nonce. Once an owner and a finalizer can both act, the first transaction included wins. Chain timestamps, censorship, reorganizations and fee spikes can shorten the practical veto or execution window. Invalid calls cost the sender gas and leave the account operational. Relayers should simulate proof and contract-guardian calls, bound untrusted data processing and returndata copying, and budget for legitimate ERC-1271 execution. A valid but abandoned request expires. A message flood may still exhaust a person's attention. [EIP-712 replay and front-running][eip712] · [ERC-1271 gas considerations][erc1271]
 
-**Compromised authority and mutable guardians.** A stolen live owner key can move assets, uninstall recovery, change the configuration, or cancel every genuine request. Recovery offers no exclusive remedy against that adversary. A contract guardian can change its ownership or implementation before a request is admitted. Once admitted, its later revocation has no automatic effect. The delay and account veto are the available response. Other installed account modules, session keys, outstanding token allowances and independent owner powers may survive rotation. A delegated EOA's original key remains especially powerful. An account integration should document and review these residual authorities. [ERC-1271][erc1271] · [EIP-7702][eip7702]
+**Compromised authority and mutable guardians.** A stolen live owner key can move assets, uninstall immediately, veto each genuine recovery, or queue a replacement and wait to activate it. If the account has never enrolled, the thief can propose their own guardians and activate them once the bootstrap delay passes. Until activation there is no active guardian policy. An installed module can be monitored and its pending policy withdrawn; a thief retaining the live key can keep acting. During replacement the old policy can still admit a recovery, which blocks activation until that request is resolved. These delays address loss of the owner key and provide notice; they do not cure key theft. Recovery offers no exclusive remedy against that adversary. A contract guardian can change its ownership or implementation before a request is admitted. Once admitted, its later revocation has no automatic effect. The delay and account veto are the available response. Other installed account modules, session keys, outstanding token allowances and independent owner powers may survive rotation. A delegated EOA's original key remains especially powerful. An account integration should document and review these residual authorities. [ERC-1271][erc1271] · [EIP-7702][eip7702]
 
 **Liveness and recovery mistakes.** Loss of the password, backup locator, usable kit, proving artifacts, sufficiently weighted friends, transport, or relayer funding can prevent recovery. Changing a guardian's ENS record does not repair a lost signing key. Periodically test a kit restore without disclosing real credentials, replace unavailable guardians while an owner can still act, and keep a separate route to reach them. A signed but unopenable successor policy could strand the next recovery. A wrong new owner could take control permanently. The requester should test the new credential and restore the next kit before solicitation. Friends or service peers should never need the kit to help.
 
@@ -359,7 +410,7 @@ Both commands passed. An independent Node.js Argon2id and ethers EIP-712 calcula
 
 ## References
 
-Immutable GitHub links identify the repository, commit, file and cited line range. The [research notes](./notes/research.md) record source comparisons and the decisions adopted from each.
+Immutable GitHub links identify the repository, commit, file and cited line range. The [research notes](../notes/research.md) record source comparisons and the decisions adopted from each.
 
 - **Origins.** [Status Idea 152][idea], [ERC-2429 PR and discussion][old-pr], [final PR diff][old-diff], [original enrollment][old-setup], [execution disclosure][old-exec], [Status prototype][status-code], [Magicians thread][forum], [A/B/C discussion][abc].
 - **Account and signature standards.** [EIP-1][eip1], [EIP-712][eip712], [ERC-1271][erc1271], [ERC-4337][erc4337], [ERC-6492][erc6492], [ERC-7093][erc7093], [ERC-7579][erc7579], [EIP-7702][eip7702], [EIP-2][eip2].
@@ -438,9 +489,13 @@ Immutable GitHub links identify the repository, commit, file and cited line rang
 [shor]: https://arxiv.org/abs/quant-ph/9508027
 [grover]: https://arxiv.org/abs/quant-ph/9605043
 
+## Changelog
+
+The [revision history](CHANGES.md) is non-normative and links each change to the [Stage 2 review](REVIEW-stage2.md).
+
 ## Copyright
 
-Copyright and related rights waived via [CC0](../LICENSE.md).
+Copyright and related rights waived via [CC0](../../LICENSE).
 
 <!-- Open questions:
 1. Which audited proof suite and setup should define a mandatory cross-wallet deployment, and what proving-key size, peak RAM and latency are acceptable on a replacement phone?

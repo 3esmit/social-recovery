@@ -31,6 +31,8 @@ The zero-knowledge (ZK) proof shows that the requester knows the password-derive
 
 A preinstalled ERC-7579 executor enforces the delay and changes the owner through a compatible ERC-4337 account's recovery hook. An externally owned account can use the same flow by installing a compatible EIP-7702 delegate and enrolling before key loss. Recovery changes the delegate-managed owner. The original account key can still send transactions or replace the delegate.
 
+The Stage 2 revision delays activation of new policies, keeps the active policy usable during a proposed replacement, and binds guardian approvals to its epoch. [Review findings](docs/eip-draft/REVIEW-stage2.md) · [Draft changelog](docs/eip-draft/CHANGES.md)
+
 ## Repository layout
 
 | Path | Contents | Availability |
@@ -66,7 +68,7 @@ Stage 1 has 67 tests across nine suites, including three fuzz properties and a s
 | --- | --- | --- |
 | 0 | Done | Set up the repository, collect references, and document the project. |
 | 1 | Done | Implement ERC-2429, test the recovery flow, and document the security review. |
-| 2 | Planned | Revise the successor EIP draft using lessons from the implementation. |
+| 2 | Done | Revise the successor EIP draft and reference artifacts using lessons from ERC-2429. |
 | 3 | Planned | Build a GUI where owners set a password, choose guardians, and request recovery. Guardians receive and approve requests in their own view. |
 | 4 | Planned | Migrate the contracts, tests, and UI to the ZK model and publish the new EIP in `docs/`. |
 

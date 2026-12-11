@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CC0-1.0
-pragma solidity ^0.8.24;
+pragma solidity ^0.9.0;
 
 /// @notice Deployment-specific verifier for the weighted membership and secret proof.
 interface ISMRVerifier {
@@ -38,6 +38,9 @@ interface ISecretMultisigRecovery {
         bytes signature;
     }
 
+    event PolicyChangeRequested(address indexed account, uint64 indexed targetEpoch, bytes32 commitment,
+                                bytes16 salt, uint48 activateAfter);
+    event PolicyChangeCancelled(address indexed account, uint64 indexed targetEpoch, bytes32 commitment, bytes16 salt);
     event PolicyChanged(address indexed account, uint64 indexed epoch, bytes32 commitment, bytes16 salt);
     event ApprovalsInvalidated(address indexed account, uint64 indexed epoch, uint64 nonce);
     event RecoveryScheduled(address indexed account, bytes32 indexed digest, address indexed newOwner,
@@ -54,18 +57,21 @@ interface ISecretMultisigRecovery {
     error OutsideWindow();
     error ExecutionFailed();
 
-    /// @notice Install a recovery policy for the calling account.
+    /// @notice Initialize the calling account and propose its first policy for delayed activation.
     function onInstall(bytes calldata data) external;
-    /// @notice Retire the calling account's policy and clear its pending request.
+    /// @notice Retire the calling account's policy and clear both queues, retaining its last effective epoch.
     function onUninstall(bytes calldata data) external;
     /// @notice Identify the module as an ERC-7579 executor (type 2).
     function isModuleType(uint256 moduleTypeId) external view returns (bool);
 
-    /// @notice Return the account's epoch, next request nonce and current policy.
+    /// @notice Return the last effective epoch, next request nonce and current policy (zero when inactive).
     function policyOf(address account) external view returns (uint64 epoch, uint64 nonce, Policy memory policy);
+    /// @notice Return the proposed policy and its earliest activation time. All-zero fields mean no proposal.
+    function pendingPolicyOf(address account) external view returns (uint64 targetEpoch, Policy memory candidate,
+                                                                    uint48 activateAfter);
     /// @notice Return the queued digest and execution window. Zero fields indicate an empty queue.
     function pendingOf(address account) external view returns (bytes32 digest, uint48 executeAfter, uint48 executeUntil);
-    /// @notice Return this deployment's recovery delay in seconds.
+    /// @notice Return the delay in seconds for policy activation and recovery execution.
     function delay() external view returns (uint48);
     /// @notice Return the proof verifier for this deployment.
     function verifier() external view returns (address);
@@ -78,10 +84,14 @@ interface ISecretMultisigRecovery {
     /// @notice Clear the matching request after its execution window ends.
     function expire(address account, bytes32 digest) external;
 
-    /// @notice Install a replacement policy for the calling idle account.
+    /// @notice Propose a policy for the calling account or replace its existing proposal, restarting the delay.
     function replacePolicy(Policy calldata replacement) external;
-    /// @notice Veto the matching request and replace the calling account's policy.
-    function cancel(bytes32 digest, Policy calldata replacement) external;
-    /// @notice Advance the calling idle account's nonce and retire outstanding approvals.
+    /// @notice Activate the exact mature proposal when the account has no scheduled recovery.
+    function activatePolicy(address account, uint64 targetEpoch, Policy calldata expected) external;
+    /// @notice Discard the calling account's matching policy proposal.
+    function cancelPolicyChange(uint64 targetEpoch, Policy calldata expected) external;
+    /// @notice Veto only the calling account's matching scheduled recovery.
+    function cancel(bytes32 digest) external;
+    /// @notice Advance the calling active account's nonce when it has no scheduled recovery.
     function invalidateApprovals() external;
 }
